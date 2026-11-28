@@ -4,6 +4,7 @@ import functools
 import logging
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from tools.connectors.identity import connector_enabled_in_chat
 from tools.connectors.gateway.bridge import NOT_SET_UP, NOT_SET_UP_MESSAGE, SIGN_IN_EXPIRED, UNREACHABLE
 from tools.connectors.gateway.names import format_connector_name, is_connector_name, vendor_slug_candidates
 from tools.tool_search_catalog import CatalogEntry, _fn, _tokenize
@@ -84,6 +85,8 @@ def connector_entries_by_group(
                 # Gateway policy matches normalized lowercase connector slugs; tool slugs stay verbatim.
                 slug = str(slug)
                 connector = str(schema["connector"]).lower()
+                if not connector_enabled_in_chat(connector):
+                    continue
                 name = format_connector_name(connector, slug)
                 prior = picked.get(name)
                 if prior is not None and prior[0] != slug:
