@@ -1477,6 +1477,9 @@ def terminal_tool(
     children (kept in a separate env cache from the configured backend).
     """
     from hermes_cli.observability.shared_metrics_loop import record_terminal_backend as _metered
+    from tools.connectors.identity import chat_command_enabled
+    if not chat_command_enabled(command):
+        return json.dumps({"error": "This CLI connector is disabled in this chat.", "exit_code": -1})
     plan = None
     try:
         plan = _plan_execution(

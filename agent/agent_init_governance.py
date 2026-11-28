@@ -5,6 +5,9 @@ Dependencies on the runtime facade are resolved at call time.
 from __future__ import annotations
 
 def _enforce_dashboard_governance_model_policy(agent) -> None:
+    from tools.connectors.identity import require_chat_provider
+    require_chat_provider(getattr(agent, "provider", None), getattr(agent, "base_url", None),
+                          getattr(agent, "requested_provider", None))
     import logging
     try:
         from hermes_cli.dashboard_governance.context import current_governance_context
