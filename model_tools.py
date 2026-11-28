@@ -318,6 +318,9 @@ def _governance_record_tool_usage(tool_name: str, args: Optional[dict[str, Any]]
 
 
 def _filter_tools_by_governance(tool_defs: list[dict[str, Any]], *, _scope_status=None) -> list[dict[str, Any]]:
+    from tools.connectors.identity import chat_tool_enabled, disabled_chat_toolsets
+    if disabled_chat_toolsets():
+        tool_defs = [td for td in tool_defs if chat_tool_enabled(td["function"]["name"], registry)]
     ctx = _current_dashboard_governance_context()
     if ctx is None or (getattr(ctx.access, "mode", "off") != "enforce" and not getattr(ctx, "continuation_contexts", ())
                        and not getattr(ctx, "workspace_path", "")):
@@ -431,12 +434,13 @@ def _tool_defs_cache_key(
         cfg_fp = file_signature(cfg_stat)
     except (FileNotFoundError, OSError, ImportError):
         cfg_fp = None
+    from tools.connectors.identity import disabled_chat_toolsets
     return (
         registry.current_scope_key(), frozenset(enabled_toolsets) if enabled_toolsets is not None else None,
         frozenset(disabled_toolsets) if disabled_toolsets else None, registry._generation, cfg_fp,
         bool(os.environ.get("HERMES_KANBAN_TASK")), bool(skip_tool_search_assembly),
         _is_delegated_child_context(), _is_dispatcher_owned_worker(), profile_scope,
-        _governance_cache_fingerprint(),
+        _governance_cache_fingerprint(), disabled_chat_toolsets(),
     )
 
 
@@ -1248,6 +1252,9 @@ def handle_function_call(
         if is_connector_name(function_name) and parse_connector_name(function_name) is None:
             return _emit(tool_error("Malformed connector tool name; expected connectors__<connector>__{tool}."))
 
+    from tools.connectors.identity import chat_tool_enabled
+    if not chat_tool_enabled(function_name, registry):
+        return _emit(tool_error("This connector is disabled in this chat."))
     _dispatch_decision = _governance_tool_decision(function_name)
     if _dispatch_decision is not None and not _dispatch_decision.allowed:
         _governance_ctx = _current_dashboard_governance_context()
