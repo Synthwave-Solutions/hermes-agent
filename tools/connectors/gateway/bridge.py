@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass, field, replace as dataclass_replace
 from typing import Any, Callable, Optional, Sequence
 
+from tools.connectors.identity import connector_enabled_in_chat
 from tools.connectors.gateway.config import connectors_available, guest_identity_pending
 from tools.connectors.gateway.errors import GatewayAuthError, GatewayUnavailable, ToolGatewayError
 from tools.connectors.gateway.files import FileInputError, model_parameters, save_outputs, stage_inputs
@@ -98,7 +99,7 @@ def connector_describe(
         request_slugs: list[str] = []
         for name in names:
             parsed = parse_connector_name(name)
-            if parsed is None or parsed.raw in wanted:
+            if parsed is None or parsed.raw in wanted or not connector_enabled_in_chat(parsed.connector):
                 continue
             candidates = vendor_slug_candidates(parsed.connector, parsed.tool)
             wanted[parsed.raw] = candidates
@@ -141,6 +142,15 @@ def run_remote(
     turn_id: Optional[str] = None,
     task_id: Optional[str] = None,
 ) -> list[dict[str, Any]]:
+    disabled = [plan for plan in planned if not connector_enabled_in_chat(plan.connector)]
+    if disabled:
+        entries = fill_remote_failure(disabled, "This connector is turned off in this chat.",
+                                      code="CONNECTOR_DISABLED_IN_CHAT")
+        enabled = [plan for plan in planned if connector_enabled_in_chat(plan.connector)]
+        if enabled:
+            entries.extend(run_remote(enabled, dispatch_id, availability=availability,
+                                      client_factory=client_factory, turn_id=turn_id, task_id=task_id))
+        return sorted(entries, key=lambda entry: entry["index"])
     try:
         available = (availability or connectors_available)()
     except Exception:
