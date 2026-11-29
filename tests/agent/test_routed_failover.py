@@ -8,6 +8,7 @@ from agent.context_compressor import ContextCompressor
 from agent.error_classifier import FailoverReason
 from agent.routed_failover import (
     failover_threshold_tokens,
+    has_routed_failover_window,
     parse_failover_context_length,
     should_compact_for_routed_failover,
 )
@@ -95,3 +96,14 @@ def test_threshold_matches_the_compressor_at_the_fallback_window():
 def test_threshold_falls_back_for_engines_without_builtin_helpers():
     engine = SimpleNamespace(max_tokens=8000)
     assert failover_threshold_tokens(engine, 272_000) == int((272_000 - 8000) * 0.85)
+
+
+def test_first_request_can_compact_for_an_explicit_capacity_backup():
+    agent = SimpleNamespace(_fallback_chain=[{"model": "primary"}, {"model": "backup", "capacity_only": True}])
+    assert has_routed_failover_window(agent, 0)
+    assert not has_routed_failover_window(agent, 1)
+    agent._fallback_activated = True
+    assert not has_routed_failover_window(agent, 0)
+    agent._effective_routed_model = "observed-primary"
+    assert has_routed_failover_window(agent, 1)
+    assert not has_routed_failover_window(SimpleNamespace(_fallback_chain=[{"model": "ordinary"}]), 0)

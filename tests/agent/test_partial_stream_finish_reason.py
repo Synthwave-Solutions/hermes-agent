@@ -1218,3 +1218,52 @@ class TestRouterRewriteTruncationMessageIsHonest:
             "the output length limit — the honest-message fix must not blank "
             "out the accurate case (#91717 scenario 1)."
         )
+
+
+def test_explicit_safety_stop_after_text_ends_request(monkeypatch):
+    from agent.error_classifier import FailoverReason, classify_api_error
+
+    def blocked_stream():
+        yield _make_stream_chunk(content="Partial answer")
+        raise RuntimeError("This request was blocked by our safety systems. Reason: Potentially unintended activity.")
+
+    client = MagicMock()
+    client.chat.completions.create.side_effect = lambda **kwargs: blocked_stream()
+    agent = _make_agent()
+    agent._current_streamed_assistant_text = "Partial answer"
+    monkeypatch.setattr(agent, "_create_request_openai_client", lambda *a, **kw: client)
+    with pytest.raises(RuntimeError, match="blocked by our safety systems") as raised:
+        agent._interruptible_streaming_api_call({})
+    reason = classify_api_error(raised.value, provider=agent.provider)
+    assert reason.reason == FailoverReason.content_policy_blocked
+    assert not reason.retryable and not reason.should_fallback
+    assert client.chat.completions.create.call_count == 1
+
+
+def test_turn_resumes_once_after_third_short_cooldown(loop_agent):
+    import httpx
+    from openai import RateLimitError
+    from tests.agent.test_run_agent import _mock_response
+
+    def cooldown(seconds):
+        message = f"All credentials are cooling down (reset after {seconds}s)"
+        response = httpx.Response(429, headers={"Retry-After": str(seconds)},
+                                  request=httpx.Request("POST", "https://example.com/v1/chat/completions"))
+        return RateLimitError(message, response=response, body={"error": {"message": message}})
+
+    loop_agent._auto_recovery_cycles = 1
+    loop_agent._fallback_chain = []
+    loop_agent.client.chat.completions.create.side_effect = [
+        cooldown(3), cooldown(6), cooldown(12), _mock_response(content="OK", finish_reason="stop"),
+    ]
+    with (
+        patch("agent.turn_recovery.interruptible_backoff_sleep", return_value=None) as waited,
+        patch("agent.turn_api_error.interruptible_backoff_sleep", waited),
+        patch.object(loop_agent, "_try_recover_primary_transport", return_value=False),
+        patch.object(loop_agent, "_persist_session"),
+        patch.object(loop_agent, "_save_trajectory"),
+    ):
+        result = loop_agent.run_conversation("Return OK.")
+    assert result["final_response"] == "OK"
+    assert [call.args[1] for call in waited.call_args_list] == [3, 6, 12]
+    assert [m["role"] for m in result["messages"] if m["role"] in ("user", "assistant")] == ["user", "assistant"]

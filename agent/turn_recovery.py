@@ -1843,7 +1843,9 @@ def route_classified_error(
     # is set (agent/routed_failover.py).
     _failover_ctx = getattr(agent, "_failover_context_length", None)
     if _failover_ctx and _wrapped_output_cap_budget is None:
-        from agent.routed_failover import failover_threshold_tokens, should_compact_for_routed_failover
+        from agent.routed_failover import (
+            failover_threshold_tokens, has_routed_failover_window, should_compact_for_routed_failover,
+        )
 
         compressor = agent.context_compressor
         _failover_request_tokens = estimate_request_tokens_rough(api_messages, tools=agent.tools or None)
@@ -1853,7 +1855,7 @@ def route_classified_error(
             request_tokens=_failover_request_tokens,
             failover_context_length=_failover_ctx,
             failover_threshold=failover_threshold_tokens(compressor, _failover_ctx),
-            routed=getattr(agent, "_effective_routed_model", None) is not None,
+            routed=has_routed_failover_window(agent, compression_attempts),
             compression_enabled=getattr(agent, "compression_enabled", True),
         ):
             old_ctx = compressor.context_length

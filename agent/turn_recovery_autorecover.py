@@ -2,7 +2,7 @@
 
 Runs from ``settle_unrecovered_error`` once ``max_retries`` is spent AND the fallback chain has
 nothing left to move to (fallback stays first). While the provider is only *temporarily* away
-(5xx, overloaded/529, connect/read timeouts) and no answer text has reached the user yet, the
+(5xx, overloaded/529, connect/read timeouts, or a short explicit 429 cooldown) and no answer text has reached the user yet, the
 turn parks with a visible countdown instead of ending in "API failed after N retries", then
 re-enters the ordinary retry loop. Cycles: ``agent.auto_recovery_cycles`` (default 5) with a
 jittered 15/30/60/60/60 s schedule; a provider ``Retry-After`` wins up to 120 s. Non-retryable
@@ -36,6 +36,7 @@ _STOP_HINTS = {
     "tui": "press Esc to stop",
     "desktop": "press Esc to stop",
     "api_server": "cancel the request to stop",
+    "webui": "use the Stop button to cancel",
     "cron": "",
 }
 _DEFAULT_STOP_HINT = "send /stop to cancel"
@@ -56,10 +57,10 @@ def ladder_wait_seconds(cycle: int, api_error: Any) -> float:
     return jittered_backoff(cycle, base_delay=_LADDER_BASE_DELAY_S, max_delay=_LADDER_CAP_S, jitter_ratio=0.2)
 
 
-def ladder_eligible(agent: Any, classified: Any) -> bool:
+def ladder_eligible(agent: Any, classified: Any, *, short_rate_limit: bool = False) -> bool:
     """True when the ladder may engage: cycles configured, a transient transport verdict, and no
     answer text streamed to the user yet (delivered text is never replayed by this path)."""
-    if auto_recovery_cycles(agent) <= 0 or classified.reason not in _LADDER_REASONS:
+    if auto_recovery_cycles(agent) <= 0 or (classified.reason not in _LADDER_REASONS and not short_rate_limit):
         return False
     streamed = getattr(agent, "_current_streamed_assistant_text", "") or ""
     return not agent._has_content_after_think_block(streamed)
@@ -81,7 +82,14 @@ def auto_recover_after_exhaustion(
     "result": …}`` when the user interrupted, and ``None`` when the ladder does not apply or is spent."""
     from agent.turn_recovery import interruptible_backoff_sleep
 
-    if not ladder_eligible(agent, classified):
+    from agent.retry_utils import LIVE_RETRY_WAIT_CAP_S, provider_retry_after_seconds, reset_delay_from_message
+
+    rate_wait = None
+    if classified.reason in (FailoverReason.rate_limit, FailoverReason.upstream_rate_limit):
+        rate_wait = provider_retry_after_seconds(api_error) or reset_delay_from_message(str(api_error))
+        if rate_wait is None or not 0 < rate_wait <= LIVE_RETRY_WAIT_CAP_S:
+            return None
+    if not ladder_eligible(agent, classified, short_rate_limit=rate_wait is not None):
         return None
     total = auto_recovery_cycles(agent)
     used = int(getattr(_retry, "auto_recovery_cycles_used", 0) or 0)
@@ -92,7 +100,7 @@ def auto_recover_after_exhaustion(
         return None
     cycle = used + 1
     _retry.auto_recovery_cycles_used = cycle
-    wait_s = ladder_wait_seconds(cycle, api_error)
+    wait_s = rate_wait if rate_wait is not None else ladder_wait_seconds(cycle, api_error)
     notice = ladder_notice(agent, wait_s=wait_s, cycle=cycle, total=total)
     # Durable line on every surface (CLI print, TUI status.update, gateway bubble, api_server SSE)
     # plus the live wait line (spinner / thinking.delta / activity heartbeat).
