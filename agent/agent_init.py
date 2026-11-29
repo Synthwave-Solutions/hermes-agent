@@ -804,6 +804,8 @@ def _routed_client_kwargs(agent, fallback_model, _provider_timeout) -> Optional[
     _explicit = (agent.provider or "").strip().lower()
     _refused_entries = []
     for _fb in _fallback_entries(fallback_model):
+        if _fb.get("capacity_only"):
+            continue  # A missing primary credential is not a model capacity failure.
         _fb_provider = str(_fb["provider"])
         try:
             from hermes_cli.fallback_config import resolve_entry_api_key

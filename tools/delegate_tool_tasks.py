@@ -65,7 +65,7 @@ def _validate_batch_tasks(task_list: list[dict[str, Any]]) -> Optional[str]:
     return None
 
 def _normalize_task_list(
-    goal, context, tasks, output_schema, top_role: str, max_children: int
+    goal, context, tasks, output_schema, top_role: str, max_children: Optional[int]
 ) -> tuple[Optional[list[dict[str, Any]]], Optional[str]]:
     """``(task_list, None)`` from ``tasks=[...]`` or the legacy single ``goal``, else ``(None, error)``."""
     recovered_tasks, tasks_error = _recover_tasks_from_json_string(tasks)
@@ -78,7 +78,7 @@ def _normalize_task_list(
         tasks = None
 
     if tasks and isinstance(tasks, list):
-        if len(tasks) > max_children:
+        if max_children is not None and len(tasks) > max_children:
             return None, (
                 f"Too many tasks: {len(tasks)} provided, but max_concurrent_children is {max_children}. "
                 f"Either reduce the task count, split into multiple delegate_task calls, or increase "

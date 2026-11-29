@@ -150,7 +150,11 @@ class ToolCallGuardrailConfig:
             return _int_at_least(nested, getattr(d, name), 1)
 
         thresholds = {name: threshold(name, *src) for name, src in _THRESHOLD_SOURCES.items()}
-        return cls(loop_caps=LoopCapConfig.from_mapping(data.get("loop_caps")), **flags, **thresholds)
+        caps = data.get("loop_caps")
+        if platform == "webui":
+            # Worker pools bound simultaneous execution. Honour an explicit admin quota.
+            caps = {"max_subagents": 0, **(caps if isinstance(caps, Mapping) else {})}
+        return cls(loop_caps=LoopCapConfig.from_mapping(caps), **flags, **thresholds)
 
 
 @dataclass(frozen=True)

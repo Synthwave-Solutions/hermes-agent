@@ -599,7 +599,8 @@ def delegate_task(
             max_iterations, default_max_iter,
         )
     max_children = _get_max_concurrent_children()
-    task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, max_children)
+    admission_limit = None if getattr(parent_agent, "platform", None) == "webui" else max_children
+    task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, admission_limit)
     if not err:
         task_schemas, err = _coerce_task_schemas(task_list, output_schema)
     if not err:

@@ -157,3 +157,18 @@ def test_interrupt_during_ladder_wait_returns_interrupted_result():
     verdict, retry = _settle(agent, _Err(503, "down"))
     assert verdict.action == "return" and verdict.result["interrupted"] is True
     assert retry.auto_recovery_cycles_used == 1
+
+
+@pytest.mark.parametrize("message,headers", [
+    ("All credentials are cooling down (reset after 12s)", {}),
+    ("Too many requests", {"Retry-After": "12"}),
+])
+def test_short_rate_limit_reset_gets_a_bounded_wait(message, headers):
+    agent = _Agent()
+    verdict, retry = _settle(agent, _Err(429, message, headers))
+    assert (verdict.action, verdict.retry_count, retry.auto_recovery_cycles_used) == ("continue", 0, 1)
+    assert "in 12s" in agent.statuses[0]
+    for err in [_Err(429, "Too many requests"), _Err(429, "Too many requests", {"Retry-After": "600"})]:
+        assert _settle(agent, err)[0].action == "return"
+    agent._current_streamed_assistant_text = "Already delivered"
+    assert _settle(agent, _Err(429, message, headers))[0].action == "return"
