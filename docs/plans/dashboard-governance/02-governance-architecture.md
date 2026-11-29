@@ -85,7 +85,7 @@ Voorbeelden:
 - `read_file(path=...)`: path moet onder allowed read root vallen.
 - `write_file(path=...)`/`patch(path=...)`: path moet onder allowed write root vallen.
 - `terminal(command=..., workdir=...)`: workdir moet onder allowed root vallen; command moet matchen op CLI allowlist.
-- `mcp_<server>_<tool>`: server en tool moeten toegestaan zijn, en optioneel tool-argument constraints.
+- `mcp__<server>__<tool>`: server en tool moeten toegestaan zijn, en optioneel tool-argument constraints.
 - `mcp_tool` sampling: model/provider in sampling requests moet apart toegestaan zijn.
 
 ### 6. Model boundary

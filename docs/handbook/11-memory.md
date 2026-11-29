@@ -87,8 +87,7 @@ sequenceDiagram
 | Cron job (this fork) | yes | yes (`skip_memory=False`) | no (`skip_background_review=True`) |
 
 `skip_memory` only skips the external provider; the built-in store is still loaded when the `memory`
-toolset is enabled (`agent/agent_init.py`). The area guides still describe cron as `skip_memory=True`; the
-code at this commit (`cron/scheduler.py`) passes `False`.
+toolset is enabled (`agent/agent_init.py`). Cron passes `skip_memory=False` (`cron/scheduler.py`).
 
 ## 11.5 Session search
 

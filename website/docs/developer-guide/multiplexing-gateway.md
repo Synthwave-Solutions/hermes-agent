@@ -184,10 +184,12 @@ dropped, not misdelivered). Full schema and matching rules:
 
 ## Serving selected profiles
 
-`profiles_to_serve(multiplex, profile_allowlist)` in `hermes_cli/profiles.py`
-is the single chokepoint for which profiles a multiplexer serves: default plus
-every valid profile directory, optionally filtered by allowlist. A malformed
-allowlist fails safe to default-only. The served set gates adapter startup,
+`profiles_to_serve(multiplex, *, include_standalone=False, include_parked=False)`
+in `hermes_cli/profiles.py` is the single chokepoint for which profiles a
+multiplexer serves: default plus every live named profile directory, skipping
+tombstoned profiles, parked profiles (`gateway.parked`) and profiles that set
+`gateway.standalone: true`. There is no allowlist (`gateway.multiplex_profile_allowlist`
+was retired in config v43). The served set gates adapter startup,
 cron ticking (`#69377`), `/p/<profile>/` HTTP admission, route eligibility,
 and the runtime status surface. An excluded profile stays installed and can
 still run its own standalone gateway.
