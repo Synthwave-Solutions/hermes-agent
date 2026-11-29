@@ -160,6 +160,7 @@ OPENCODE_TASK_SCHEMA = {
         "properties": {
             "task": {"type": "string", "description": "Self-contained instructions: goal, files, constraints, how to verify."},
             "workdir": {"type": "string", "description": "Absolute path of the repository or folder to work in."},
+            "read_dirs": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute source directories outside workdir, read-only. Checked against your existing file permissions; cannot grant new user access."},
             "model": {"type": "string", "description": f"provider/model for OpenCode (default {DEFAULT_MODEL}; others: omniroute/synthpulse-opus, omniroute/synthpulse-sonnet)."},
             "background": {"type": "boolean", "description": "Run in the background and notify on completion (default true)."},
             "worktree": {"type": "boolean", "description": "Work in a separate git worktree on branch opencode/<id> instead of the live tree (default false). Use it for parallel jobs in one repository, or when the live tree has work in progress."},
@@ -226,7 +227,7 @@ def check_governance(args: dict[str, Any]):
     return ctx, None
 
 
-def check_folderguard(workdir: str) -> Optional[str]:
+def check_folderguard(workdir: str, mode: str = "write") -> Optional[str]:
     try:
         from tools import profile_scope_bridge
         mod = profile_scope_bridge.load_profile_scope()
@@ -238,12 +239,39 @@ def check_folderguard(workdir: str) -> Optional[str]:
         return "Blocked: profile scope guard unavailable (fail-closed)." if _governed_without_context() else None
     try:
         profile = mod.resolve_profile()
-        ok, reason = mod.check_path(profile, workdir, "write")
+        ok, reason = mod.check_path(profile, workdir, mode)
     except Exception as _boundary_error:
         logging.getLogger(__name__).error("check_folderguard: operation failed",
             exc_info=(RuntimeError, RuntimeError(type(_boundary_error).__name__), _boundary_error.__traceback__))
         return "Blocked: profile scope check failed (fail-closed)."
     return None if ok else f"Blocked by folder scope: {reason}"
+
+
+def validate_read_dirs(read_dirs, access, previous=None):
+    """Opt in to external sources without expanding the caller's existing access."""
+    if read_dirs is None:
+        read_dirs = (previous or {}).get("read_dirs", [])
+    if not isinstance(read_dirs, list) or len(read_dirs) > 16:
+        raise ValueError("read_dirs must be a list of at most 16 absolute directories")
+    result = []
+    for raw in read_dirs:
+        if not isinstance(raw, str) or not os.path.isabs(raw) or any(c in raw for c in "*?[]"):
+            raise ValueError("read_dirs requires literal absolute directories")
+        path = Path(raw).resolve(strict=True)
+        if not path.is_dir() or path == Path(path.anchor):
+            raise ValueError("read_dirs requires a bounded source directory")
+        blocked = check_folderguard(str(path), mode="read")
+        if blocked:
+            raise ValueError(blocked)
+        if access is not None:
+            from hermes_cli.dashboard_governance.tool_policy import decide_tool_argument_access
+            decision = decide_tool_argument_access(access, "read_file", {"path": str(path)})
+            if not decision.allowed:
+                raise ValueError("Source directory is outside your file read permissions")
+        if any(path == Path(root) or Path(root) in path.parents for root in HARD_MASK_DIRS):
+            raise ValueError("Source directory is a protected runtime path")
+        result.append(str(path))
+    return list(dict.fromkeys(result))
 
 
 def _git_top(workdir: Path) -> Optional[Path]:
@@ -401,7 +429,7 @@ def _path_variants(pattern: str, workdir: str) -> list[str]:
 
 
 def opencode_config(deny_patterns: list[str], lean: bool = True, plainboard: bool = False,
-                    workdir: str = "") -> dict:
+                    workdir: str = "", read_dirs: Optional[list[str]] = None) -> dict:
     """Inline config for OpenCode 2 (highest precedence): provider, the caller's denies, no edits
     outside the workdir.
 
@@ -415,12 +443,32 @@ def opencode_config(deny_patterns: list[str], lean: bool = True, plainboard: boo
     rules = [{"action": "*", "resource": "*", "effect": "allow"},
              {"action": "external_directory", "resource": "*", "effect": "deny"},
              {"action": "shell", "resource": "*opencode*run*", "effect": "deny"}]
+    # Nested repositories may become OpenCode's project root. A sibling worktree
+    # is still inside our already-authorized, writable sandbox workdir.
+    if workdir and os.path.isabs(workdir) and os.path.realpath(workdir) != "/":
+        root = os.path.realpath(workdir).rstrip("/")
+        for resource in (root, root + "/*"):
+            rules.append({"action": "external_directory", "resource": resource, "effect": "allow"})
+    for directory in read_dirs or []:
+        # External access is read-only; caller denies below always win.
+        for resource in (directory, directory.rstrip("/") + "/*"):
+            rules.append({"action": "external_directory", "resource": resource, "effect": "allow"})
+            rules.append({"action": "edit", "resource": resource, "effect": "deny"})
     for pattern in deny_patterns:
         for glob in _path_variants(pattern, workdir):
             rules += [{"action": "read", "resource": glob, "effect": "deny"},
-                      {"action": "edit", "resource": glob, "effect": "deny"}]
+                      {"action": "edit", "resource": glob, "effect": "deny"},
+                      {"action": "external_directory", "resource": glob, "effect": "deny"}]
         stem = pattern.replace("/**", "").lstrip("*").strip("/")
-        if stem:
+        if pattern == "**/.ssh/**":
+            # A Git setting such as core.sshCommand is not a directory. Cover
+            # paths and the bare directory as a shell argument, including in
+            # compound commands. The filesystem masks still enforce access.
+            resources = ["*/.ssh*", "*.ssh", "*.ssh/*", ".ssh*", "* .ssh*"]
+            resources.extend(f"*.ssh{end}*" for end in " \t\r\n'\";&|()<>`")
+            rules.extend({"action": "shell", "resource": resource, "effect": "deny"}
+                         for resource in resources)
+        elif stem:
             rules.append({"action": "shell", "resource": f"*{stem}*", "effect": "deny"})
     if lean:
         rules.append({"action": "skill", "resource": "*", "effect": "deny"})
@@ -515,10 +563,21 @@ def wants_lean(full_context: Optional[bool], prev: Optional[dict]) -> bool:
     return not full_context
 
 
+def _host_terminal_type():
+    try:
+        from tools.terminal_tool import _get_env_config
+        return _get_env_config().get("env_type", "local")
+    except Exception as _boundary_error:
+        logging.getLogger(__name__).error("opencode_task: operation failed",
+            exc_info=(RuntimeError, RuntimeError(type(_boundary_error).__name__), _boundary_error.__traceback__))
+        return "unknown"
+
+
 def opencode_task(task: str, workdir: str, model: Optional[str] = None, background: bool = True,
                   test_command: Optional[str] = None, timeout: Optional[int] = None, worktree: bool = False,
                   task_id: Optional[str] = None, session_id: Optional[str] = None,
-                  continue_job: Optional[str] = None, full_context: Optional[bool] = None) -> str:
+                  continue_job: Optional[str] = None, full_context: Optional[bool] = None,
+                  read_dirs: Optional[list[str]] = None) -> str:
     task = (task or "").strip()
     if not task:
         return tool_error("opencode_task needs a task.")
@@ -545,17 +604,15 @@ def opencode_task(task: str, workdir: str, model: Optional[str] = None, backgrou
         return tool_error(f"OpenCode binary not found at {opencode_bin}.")
     # The runner is a Hermes control-plane process on the host. A profile whose
     # terminal is sandboxed (docker, ssh) must not gain a host process this way.
-    try:
-        from tools.terminal_tool import _get_env_config
-        env_type = _get_env_config().get("env_type", "local")
-    except Exception as _boundary_error:
-        logging.getLogger(__name__).error("opencode_task: operation failed",
-            exc_info=(RuntimeError, RuntimeError(type(_boundary_error).__name__), _boundary_error.__traceback__))
-        env_type = "unknown"
+    env_type = _host_terminal_type()
     if env_type != "local":
         return tool_error(f"opencode_task needs the host terminal backend; this profile uses '{env_type}'.")
 
     access = getattr(ctx, "access", None) if ctx is not None else None
+    try:
+        source_dirs = validate_read_dirs(read_dirs, access, previous=prev)
+    except (ValueError, OSError) as exc:
+        return tool_error(str(exc))
     top = _git_top(resolved)
     job_id = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
     job: dict[str, Any] = {
@@ -594,11 +651,12 @@ def opencode_task(task: str, workdir: str, model: Optional[str] = None, backgrou
     job["mask_dirs"] = [d for d in mask_dirs if not str(keep).startswith(d.rstrip("/") + "/") and str(keep) != d]
     job["mask_files"] = mask_files
     job["deny_patterns"] = deny_patterns
+    job["read_dirs"] = source_dirs
     job["lean"] = wants_lean(full_context, prev)
     pb_token = plainboard_token(access)
     job["plainboard"] = bool(pb_token)
     job["opencode_config"] = opencode_config(deny_patterns, lean=job["lean"], plainboard=job["plainboard"],
-                                             workdir=str(job.get("worktree") or resolved))
+                                             workdir=str(job.get("worktree") or resolved), read_dirs=source_dirs)
     job.update(home_layout(access))
 
     run_dir = get_hermes_home() / "cache/opencode-tasks" / job_id
@@ -645,7 +703,7 @@ def _handle_opencode_task(args, **kw):
         task=args.get("task"), workdir=args.get("workdir"), model=args.get("model"),
         background=args.get("background", True), test_command=args.get("test_command"),
         timeout=args.get("timeout"), worktree=bool(args.get("worktree", False)), task_id=kw.get("task_id"), session_id=kw.get("session_id"),
-        continue_job=args.get("continue_job"), full_context=args.get("full_context"),
+        continue_job=args.get("continue_job"), full_context=args.get("full_context"), read_dirs=args.get("read_dirs"),
     )
 
 

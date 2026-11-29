@@ -2009,6 +2009,16 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
         if agent._fallback_index >= len(agent._fallback_chain):
             return _fallback_chain_exhausted(agent, reason)
         fb = agent._fallback_chain[agent._fallback_index]
+        if fb.get("capacity_only") and reason not in (
+            FailoverReason.rate_limit, FailoverReason.upstream_rate_limit, FailoverReason.overloaded,
+            FailoverReason.server_error, FailoverReason.timeout,
+        ):
+            # The WebUI appends this last. Keep it available if a later retry
+            # encounters a capacity failure after a different recovery step.
+            if agent._fallback_index == len(agent._fallback_chain) - 1:
+                return False
+            agent._fallback_index += 1
+            continue
         agent._fallback_index += 1
         fb_key = _fallback_entry_key(fb)
         if getattr(agent, "_unavailable_fallback_keys", None) is None:
@@ -3900,6 +3910,9 @@ class _StreamingCall(StreamingWaitMonitor):
             _cls = classify_api_error(
                 error, provider=str(getattr(self.agent, "provider", "") or ""), model=str(getattr(self.agent, "model", "") or ""))
         _reset_stale_streak(self.agent)  # deltas fired => provider responsive: clear the breaker
+        if _cls is not None and _cls.reason == FailoverReason.content_policy_blocked and not _cls.should_fallback:
+            # Deliver the original terminal error instead of scheduling a length continuation.
+            raise error
         # #106260: continuing after a context-overflow error re-sends a larger request into the
         # same overflow. Return an EMPTY stub marked terminal so the loop ends the turn instead.
         # Scope is context_overflow ONLY: payload_too_large (413) has its own byte-scored recovery

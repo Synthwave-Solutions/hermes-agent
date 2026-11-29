@@ -369,6 +369,23 @@ def _denied_files_under(root: Path, patterns, limit: int = 20000):
 def sandbox_env(job: dict, run_dir: Path, key: str) -> dict:
     home = job["home"]
     state = state_dir(job, run_dir)
+    # The runner is a fresh process even when a long-lived chat still has the
+    # previous tool module loaded. Scope its external-directory rule to the
+    # same authorized root mounted writable by bwrap_argv, also on continuation.
+    config = dict(job["opencode_config"])
+    rules = list(config.get("permissions", []))
+    workdir = job.get("worktree") or job.get("workdir")
+    root = os.path.realpath(workdir).rstrip("/") if workdir and os.path.isabs(workdir) else ""
+    blanket = next((i for i, rule in enumerate(rules) if isinstance(rule, dict)
+                    and rule.get("action") == "external_directory"
+                    and rule.get("resource") == "*" and rule.get("effect") == "deny"), None)
+    if root and blanket is not None:
+        rules[blanket + 1:blanket + 1] = [
+            {"action": "external_directory", "resource": path, "effect": "allow"}
+            for path in (root, root + "/*")]
+        rules += [{**rule, "action": "external_directory"} for rule in rules
+                  if rule.get("action") == "read" and rule.get("effect") == "deny"]
+        config["permissions"] = rules
     env = {
         "HOME": home,
         "PATH": job.get("path") or "/usr/local/bin:/usr/bin:/bin",
@@ -383,7 +400,7 @@ def sandbox_env(job: dict, run_dir: Path, key: str) -> dict:
         "OPENCODE_RECURSION_GUARD": "1",
         "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
         "OPENCODE_DISABLE_AUTOUPDATE": "1",
-        "OPENCODE_CONFIG_CONTENT": json.dumps(job["opencode_config"]),
+        "OPENCODE_CONFIG_CONTENT": json.dumps(config),
         "OMNIROUTE_API_KEY": key,
     }
     plainboard = take_plainboard_token(run_dir)
@@ -466,7 +483,13 @@ def run_with_resume(job: dict, run_dir: Path, workroot: Path, git_info: dict, en
 
     Returns (exit code, output, session facts, session id, retry notes)."""
     session = job.get("continue_session", "")
-    message = job["task"]
+    message = job["task"] + (
+        "\n\nWorker path rule: use canonical absolute paths for every shell cd and git worktree "
+        "destination. The shell permission parser does not reliably track cwd across compound commands; "
+        "a relative ../ path after cd may be classified against the initial workdir. Keep all paths "
+        "inside the authorized workdir or explicitly approved read directories. Never widen access or "
+        "retry a genuinely out-of-scope path. If a prior relative-path denial was a false positive, "
+        "first verify its canonical target is inside the authorized workdir, then use that full path.")
     retries: list[str] = []
     outputs: list[str] = []
     while True:

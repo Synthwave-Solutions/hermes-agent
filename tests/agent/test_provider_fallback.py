@@ -545,3 +545,17 @@ class TestMoaPresetFallback:
                             fallback_model={"provider": "moa", "model": "default"})
         _assert_bound_to_moa_preset(agent)
         assert agent._fallback_activated is True
+
+
+def test_capacity_backup_waits_for_availability_error():
+    backup = {"provider": "openrouter", "model": "test/backup", "capacity_only": True}
+    agent = _make_agent([backup])
+    with patch("agent.auxiliary_client.resolve_provider_client",
+               return_value=(_mock_client(), "test/backup")) as resolve:
+        for reason in (None, FailoverReason.content_policy_blocked, FailoverReason.data_policy_denied,
+                       FailoverReason.auth, FailoverReason.format_error):
+            assert not agent._try_activate_fallback(reason)
+            assert agent._fallback_index == 0
+        resolve.assert_not_called()
+        assert agent._try_activate_fallback(FailoverReason.overloaded)
+        assert agent.model == "test/backup"

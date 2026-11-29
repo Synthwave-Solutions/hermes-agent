@@ -65,6 +65,17 @@ def failover_threshold_tokens(compressor: Any, failover_context_length: int) -> 
         return int((failover_context_length - reserve) * _FALLBACK_THRESHOLD_PERCENT)
 
 
+def has_routed_failover_window(agent, compression_attempts: int) -> bool:
+    """A configured capacity backup identifies a route before its first response."""
+    if getattr(agent, "_effective_routed_model", None) is not None:
+        return True
+    # The existing recovery counter bounds the speculative compaction. After a
+    # switch, keep the new model's own compression/overflow handling in charge.
+    if compression_attempts or getattr(agent, "_fallback_activated", False):
+        return False
+    return any(entry.get("capacity_only") for entry in getattr(agent, "_fallback_chain", ()))
+
+
 def should_compact_for_routed_failover(
     *,
     reason: Any,

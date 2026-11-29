@@ -197,6 +197,39 @@ def test_rich_reinjection_block_is_self_contained():
         assert needle in text, f"missing {needle!r}"
 
 
+def test_webui_queue_preserves_large_batches_and_cancels_waiting_work():
+    from agent.tool_guardrails import ToolCallGuardrailConfig
+    from tools.delegate_tool_tasks import _normalize_task_list
+    tasks = [{"goal": f"Review the separate entry {n}"} for n in range(65)]
+    assert _normalize_task_list(None, None, tasks, None, "leaf", None) == (tasks, None)
+    assert ToolCallGuardrailConfig.from_mapping({}, platform="webui").loop_caps.max_subagents == 0
+    gate = threading.Event()
+    active = []
+    def execute(n):
+        active.append(n)
+        gate.wait(15)
+        return {"results": [{"task_index": 0, "status": "completed"}]}
+    try:
+        for n, task in enumerate(tasks):
+            handle = ad.dispatch_async_delegation_batch(
+                goals=[task["goal"]], context=None, toolsets=None, role="leaf", model="test",
+                session_key=f"session-{n}", origin_ui_session_id="ui-test", parent_session_id=f"session-{n}",
+                runner=lambda n=n: execute(n), max_async_children=2, queue_at_capacity=True)
+            assert handle["status"] == "dispatched"
+        assert len(active) == 2
+        assert ad.interrupt_for_session(session_key="session-64") == 1
+    finally:
+        gate.set()
+    events = [process_registry.completion_queue.get(timeout=12) for _ in tasks]
+    assert len(set(active)) == 64 and 64 not in active
+    assert sum(e["status"] == "interrupted" for e in events) == 1
+    ad._prune_durable_records()
+    with ad._transaction() as conn:
+        count = conn.execute("SELECT count(*) FROM async_delegations WHERE origin_ui_session_id='ui-test' "
+                             "AND delivery_state='pending'").fetchone()[0]
+    assert count == len(tasks)
+
+
 def test_dispatch_rejected_at_capacity():
     ev = threading.Event()
 

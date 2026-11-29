@@ -1,6 +1,7 @@
 """opencode_task: governance mirrors terminal, OpenCode stays confined."""
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 import json
 import os
 import shutil
@@ -171,6 +172,20 @@ def test_deny_globs_become_opencode2_resources_relative_and_absolute():
     assert cfg["permissions"].index({"action": "read", "resource": "secret/*", "effect": "deny"}) > 0
     assert {"action": "skill", "resource": "*", "effect": "deny"} in cfg["permissions"]
     assert {"action": "skill", "resource": "*", "effect": "deny"} not in opencode_tool.opencode_config([], lean=False)["permissions"]
+
+
+def test_git_ssh_option_and_ssh_directory_have_distinct_shell_permissions():
+    rules = opencode_tool.opencode_config(["**/.ssh/**"])["permissions"]
+
+    def shell_effect(command):
+        return next(rule["effect"] for rule in reversed(rules)
+                    if rule["action"] in ("*", "shell") and fnmatchcase(command, rule["resource"]))
+
+    git = "git -c credential.helper= -c core.sshCommand='ssh -oBatchMode=yes' ls-remote origin"
+    assert shell_effect(git) == "allow"
+    for command in ("ls .ssh", "ls '.ssh' -a", "ls .ssh && pwd", "ls ~/.ssh/", "ls nested/.ssh",
+                    "ls .ssh/config", git + " && ls .ssh/config"):
+        assert shell_effect(command) == "deny"
 
 
 def test_runner_reports_only_files_this_job_changed(tmp_path):
@@ -396,7 +411,9 @@ def test_parse_status_and_transient_errors():
 def test_runner_resumes_same_session_after_gateway_error(tmp_path, monkeypatch, capsys):
     work = tmp_path / "work"
     work.mkdir()
-    fake = tmp_path / "fake-opencode"
+    # The sandbox mounts a private tmpfs on /tmp, which hides pytest's tmp_path;
+    # the authorized workdir is bound back in, so the fake binary lives there.
+    fake = work / ".fake-opencode"
     fake.write_text(FAKE_OPENCODE_DB)
     fake.chmod(0o755)
     run_dir = tmp_path / "run"
