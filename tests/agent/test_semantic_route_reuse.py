@@ -69,3 +69,13 @@ def test_lightest_route_is_not_carried_over_blind():
     assert call(a, messages=m)["model"] == "synthwave-auto"
     m.append({"role": "tool", "content": "x"})
     assert call(a, messages=m)["model"] == "synthwave-auto"
+
+
+def test_explicit_model_request_skips_reuse():
+    from agent.semantic_model_routing import _names_a_model
+
+    assert _names_a_model([], "Doe dit met Gemini graag", {})
+    assert _names_a_model([], "gebruik opus voor deze analyse", {})
+    assert _names_a_model([{"role": "user", "content": "kan Astra 6.2 dit bewijzen?"}], None, {})
+    assert not _names_a_model([], "maak een design voor de landingspagina", {"design": {}})
+    assert not _names_a_model([], "wat is de algemene stand van zaken", {"general": {}})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import logging
 import threading
@@ -79,6 +80,33 @@ def _input(messages, clean_user):
     }
 
 
+_MODEL_WORDS = (
+    "claude", "opus", "sonnet", "haiku", "fable", "gemini", "neon", "gpt",
+    "astra", "luna", "codex", "deepseek", "qwen", "kimi", "glm",
+    "mistral", "llama", "grok",
+)
+
+
+def _names_a_model(messages, clean_user, candidates) -> bool:
+    """True when the new user message names a model or a routing candidate.
+
+    An explicit model request must take effect on the first call of the turn,
+    so such a turn waits for the classifier instead of reusing the last route.
+    """
+    if clean_user is not None:
+        text = str(clean_user)
+    else:
+        last = next(
+            (m for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"),
+            None,
+        )
+        text = _text(last) if last else ""
+    # Candidate keys such as "general" or "design" are everyday words; only
+    # model names count as an explicit request.
+    pattern = r"\b(" + "|".join(re.escape(w) for w in _MODEL_WORDS) + r")"
+    return re.search(pattern, text[:4000].lower()) is not None
+
+
 def select_route(agent, messages, *, clean_user=None):
     cfg = getattr(agent, "_semantic_routing_config", {})
     candidates = cfg.get("candidates") or {}
@@ -100,7 +128,9 @@ def select_route(agent, messages, *, clean_user=None):
     if cached and cached[0] == key:
         return cached[1]
     previous = getattr(agent, "_semantic_route_decision", None)
-    if cfg.get("reuse_previous") and previous:
+    if cfg.get("reuse_previous") and previous and not _names_a_model(
+        messages, clean_user, candidates
+    ):
         return _reuse(agent, cfg, candidates, key, turn, stage, payload, previous, clean_user)
     return _classify(agent, cfg, candidates, key, payload, clean_user)
 
