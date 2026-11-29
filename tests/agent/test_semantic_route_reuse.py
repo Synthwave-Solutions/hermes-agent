@@ -79,3 +79,14 @@ def test_explicit_model_request_skips_reuse():
     assert _names_a_model([{"role": "user", "content": "kan Astra 6.2 dit bewijzen?"}], None, {})
     assert not _names_a_model([], "maak een design voor de landingspagina", {"design": {}})
     assert not _names_a_model([], "wat is de algemene stand van zaken", {"general": {}})
+
+
+def test_route_that_cannot_hold_the_conversation_is_dropped(monkeypatch):
+    import agent.semantic_model_routing as r
+
+    monkeypatch.setattr(r, "_candidate_context_length", lambda agent, model: 272000)
+    small = {"model": "synthpulse-haiku", "candidate": "haiku", "effort": "low"}
+    assert r._fitting(object(), dict(small), {"context_tokens_estimate": 100000}) == small
+    assert r._fitting(object(), dict(small), {"context_tokens_estimate": 400000}) is None
+    monkeypatch.setattr(r, "_candidate_context_length", lambda agent, model: None)
+    assert r._fitting(object(), dict(small), {"context_tokens_estimate": 900000}) == small
