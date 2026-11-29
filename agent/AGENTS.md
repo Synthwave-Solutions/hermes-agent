@@ -12,7 +12,7 @@ taking the session turn lease (`turn_facade_lease.py`). `AIAgent.__init__` takes
 (credentials, routing, callbacks, session context, budget, credential pool, ...) — read
 `run_agent.py` for the list; the subset you usually touch: `base_url`, `api_key`, `provider`,
 `api_mode` (`"chat_completions" | "codex_responses" | ...`), `model` (empty → resolved from
-config/provider later), `max_iterations` (default 500, shared with subagents),
+config/provider later), `max_iterations` (default `sys.maxsize`, i.e. unlimited, shared with subagents),
 `enabled_toolsets`/`disabled_toolsets`, `quiet_mode`, `save_trajectories`, `platform`
 (`"cli"`, `"telegram"`, ...), `session_id`, `skip_context_files`, `skip_memory`, `credential_pool`.
 `chat(message) -> str` is the simple interface; `run_conversation(user_message, system_message=None,
@@ -134,8 +134,8 @@ validation and `_normalize_lang` accept; `SUPPORTED_LANGUAGES` stays the bundled
 `agent/memory_provider.py` (ABC) + `agent/memory_manager.py` (orchestrator) drive memory-provider
 plugins; `agent/context_engine.py` drives context-engine plugins; `agent/image_gen_provider.py`
 image-gen plugins (all in `plugins/AGENTS.md`). `agent/curator.py` + `curator_backup.py` implement
-the skill curator (`skills/AGENTS.md`). Cron sessions pass `skip_memory=True` by default — memory
-providers intentionally do not run during cron.
+the skill curator (`skills/AGENTS.md`). Cron sessions pass `skip_memory=False` (`cron/scheduler.py`), so memory
+providers run during cron; only the background review fork is off (`skip_background_review=True`).
 
 - End-of-session memory extraction and provider `on_session_end` run wherever the session ends —
   turn, eviction, shutdown, `tui_gateway` teardown — and the CALLER binds the owning profile's scope

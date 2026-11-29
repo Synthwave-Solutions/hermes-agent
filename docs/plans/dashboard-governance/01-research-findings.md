@@ -39,7 +39,7 @@ Onderzocht onder `/home/synthwavehq/.hermes/hermes-agent`:
   - Terminal heeft dangerous command approval (`tools/approval.py`) en workdir sanitization.
   - Governance moet vóór command execution een allowlist-check doen op command, argv/program, shell operators, workdir en environment/backend.
 - `tools/mcp_tool.py`
-  - Native MCP client leest `mcp_servers` uit config, start stdio/HTTP servers en registreert tools met prefix `mcp_{server}_{tool}`.
+  - Native MCP client leest `mcp_servers` uit config, start stdio/HTTP servers en registreert tools met prefix `mcp__{server}__{tool}`.
   - Stdio MCP env is al gefilterd; governance moet per principal server/tool allowlist en sampling policy afdwingen.
 
 ### Hermes skill/docs context

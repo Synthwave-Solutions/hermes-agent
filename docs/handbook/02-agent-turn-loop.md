@@ -117,7 +117,7 @@ while (s.api_call_count < agent.max_iterations and agent.iteration_budget.remain
 
 In this fork the `AIAgent` constructor defaults `max_iterations` to `sys.maxsize` (unlimited, see the
 signature in `run_agent.py`); surfaces pass a limit when `agent.max_turns` is configured (its default in
-`hermes_cli/config_defaults.py` is `None`). Older upstream docs still mention 500. The separate
+`hermes_cli/config_defaults.py` is `None`). The separate
 `iteration_budget` and a one-call grace (`_budget_grace_call`) let a budget-exhausted turn still produce a
 summary.
 

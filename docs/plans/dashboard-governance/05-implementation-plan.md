@@ -313,7 +313,7 @@ Keep prompt-cache discipline: tool list must be stable for a session. If governa
 - Test: `tests/tools/test_mcp_governance.py`
 
 **Rules:**
-- Tool names are mapped from `mcp_{server}_{tool}` to `{server, tool}`.
+- Tool names are mapped from `mcp__{server}__{tool}` to `{server, tool}`.
 - Server allowlist plus tool allowlist required.
 - Sampling disabled unless explicitly allowed.
 - OAuth/login/config actions admin-only.

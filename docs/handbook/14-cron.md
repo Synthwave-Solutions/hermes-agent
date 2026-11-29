@@ -96,9 +96,7 @@ Details from `cron/scheduler.py::_prepare_job_prompt` and the agent constructor 
   JSON `{"wakeAgent": false}` skips the agent; anything else wakes it.
 - The cron agent is built with `platform="cron"`, `quiet_mode=True`, `skip_context_files` unless a
   `workdir` is set (SOUL.md always loads), `skip_memory=False` and `skip_background_review=True`, its own
-  fresh `session_id`, the profile's fallback chain (unpinned jobs only) and credential pool. Note that
-  `agent/AGENTS.md` and `cron/AGENTS.md` still say cron passes `skip_memory=True`; the code at this commit
-  passes `False`.
+  fresh `session_id`, the profile's fallback chain (unpinned jobs only) and credential pool.
 - The `cronjob` toolset is disabled inside cron runs (recursion guard). Approvals never block: cron is an
   unattended context ([chapter 5](05-tools-and-approvals.md)).
 - Inactivity watchdog: an agent session idle for `HERMES_CRON_TIMEOUT` seconds (default 600, `0` = unlimited)

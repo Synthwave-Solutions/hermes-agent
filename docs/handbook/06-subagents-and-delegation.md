@@ -4,8 +4,7 @@ The model can hand work to child agents with the `delegate_task` tool. Children 
 context, terminal session and iteration budget, and report a summary back. Area rules: section
 "Delegation" in `tools/AGENTS.md`. Plugin-facing API: `website/docs/developer-guide/subagent-lifecycle-api.md`.
 
-> Note on defaults: `tools/AGENTS.md` still mentions older defaults (3 children, depth 2). The values below
-> come from the code at this commit (`tools/delegate_tool_config.py`, `hermes_cli/config_defaults.py`).
+> Note on defaults: the values below come from the code at this commit (`tools/delegate_tool_config.py`, `hermes_cli/config_defaults.py`).
 
 ## 6.1 Files
 

@@ -100,7 +100,7 @@ Use Hermes tools for the research step:
 - `web_extract(urls=["https://websockets.readthedocs.io/..."])` — read the actual docs (returns markdown)
 - `terminal("pip show websockets | grep Version")` — check what's installed in the project's venv
 
-For libraries without docs pages, clone and read their `README.md` / `examples/` via `read_file`. Context7 MCP (if the user has it configured) is also a good source — `mcp_*_resolve-library-id` then `mcp_*_query-docs`.
+For libraries without docs pages, clone and read their `README.md` / `examples/` via `read_file`. Context7 MCP (if the user has it configured) is also a good source: `mcp__*__resolve_library_id` then `mcp__*__query_docs`.
 
 ### 4. Build
 

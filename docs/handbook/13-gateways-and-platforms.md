@@ -88,8 +88,7 @@ Steps from the code (`gateway/platforms/base.py`, `gateway/run_inbound.py`, `gat
   reads fail closed.
 - Profiles to serve come from `hermes_cli/profiles.py::profiles_to_serve(...)`: default plus every live named
   profile, skipping tombstoned, parked and `gateway.standalone: true` profiles. Hot reconcile
-  (`run_profile_reconcile.py`) grows and shrinks the set. (The upstream doc shows a `profile_allowlist`
-  parameter that does not exist in this code.)
+  (`run_profile_reconcile.py`) grows and shrinks the set. There is no profile allowlist.
 - Scope binding: `run.py::_profile_runtime_scope(home)` and its async twin set the Hermes home override, the
   secret scope (that profile's `.env`) and the terminal scope, and never write `os.environ`. The rule is
   scope per profile **activity**: routed turns, cache eviction, shutdown finalization, media delivery and
