@@ -283,6 +283,32 @@ _CRON_HINT = (
 )
 
 
+def _personal_report_hint(job: dict) -> str:
+    """Shape human-facing summaries for personal WebUI jobs, including saved scouts."""
+    origin = job.get("origin")
+    webui = isinstance(origin, dict) and origin.get("platform") == "webui"
+    notify = job.get("notify")
+    personal = job.get("owner_email") and isinstance(notify, dict) and notify.get("delivery")
+    scout = job.get("managed_by") == "scout"
+    if not (webui or personal or scout):
+        return ""
+    hint = (
+        "For a human-facing update, write a short executive brief in the requested language "
+        "(Dutch by default). Lead with what changed and its business impact. Use one to three "
+        "actionable bullets. Include the responsible person, a verifiable outcome and timing "
+        "when known. Label a suggested owner or target date as a proposal. Never invent numbers, "
+        "urgency or deadlines. Ask for a decision only when needed. Omit tool names and run logs. "
+        "Keep any explicit output format, machine control lines and silence rules intact. "
+    )
+    if scout:
+        hint += (
+            "Prepare a usable draft now when justified by the evidence. Include the actual draft "
+            "in the private report or link to a verified private draft made within the job's "
+            "existing permissions. Get approval before sending, publishing or taking external action. "
+        )
+    return hint.rstrip() + "\n\n"
+
+
 def _build_job_prompt(
     job: dict, prerun_script: Optional[tuple] = None, extra_prompt: Optional[str] = None,
     runtime_data_prompt: Optional[str] = None,
@@ -338,7 +364,7 @@ def _build_job_prompt(
         prompt = f"{notepad_section}{prompt}"
         has_injected_data = True
 
-    prompt = _CRON_HINT + prompt
+    prompt = _CRON_HINT + _personal_report_hint(job) + prompt
     skill_names = _job_skill_names(job)
     if not skill_names:
         return _scan_assembled_cron_prompt(
