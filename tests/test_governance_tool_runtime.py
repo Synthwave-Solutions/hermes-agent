@@ -1495,3 +1495,14 @@ def test_a_refused_skill_edit_becomes_a_grantable_request():
     assert _map_denial("skill_manage", "skill_manage_not_allowed", "docx") == ("skill_manage", "docx")
     assert _map_denial("skill_manage", "skill_manage_not_allowed", "synthwave/docx") == ("skill_manage", "docx")
     assert _map_denial("skill_manage", "skill_manage_not_allowed", "") is None
+
+
+def test_rewriting_the_session_identity_is_refused_for_a_governed_user():
+    from hermes_cli.dashboard_governance import tool_policy as tp
+    for command in ("HERMES_SESSION_USER_ID=bob@example.com mailtool whoami",
+                    "env HERMES_SESSION_KEY=owui:bob@example.com mailtool whoami",
+                    "export HERMES_CRON_SESSION=1; mailtool whoami",
+                    "unset HERMES_SESSION_ID HERMES_SESSION_PLATFORM"):
+        d = tp._check_identity_env_tamper(command)
+        assert not d.allowed and d.reason == "dwd_identity_tamper", command
+    assert tp._check_identity_env_tamper("mailtool whoami").allowed

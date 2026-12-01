@@ -1249,6 +1249,10 @@ def secret_path_decision(tool_name: str, args: Any) -> AccessDecision | None:
     return None
 
 
+_SESSION_IDENTITY_VARS = ("HERMES_SESSION_USER_ID", "HERMES_SESSION_KEY", "HERMES_SESSION_ID",
+                          "HERMES_SESSION_PLATFORM", "HERMES_CRON_SESSION")
+
+
 def _check_identity_env_tamper(command_s: str) -> AccessDecision:
     """Refuse any attempt to touch the identity the child processes carry.
 
@@ -1258,6 +1262,12 @@ def _check_identity_env_tamper(command_s: str) -> AccessDecision:
     """
     if "HERMES_DWD_IDENTITY" in command_s:
         return AccessDecision(False, "dwd_identity_tamper", detail="HERMES_DWD_IDENTITY")
+    # Host CLIs that act for the caller (mail, files, a portal account) read
+    # the session identity from these; rewriting one would let a governed
+    # user act as a colleague.
+    for name in _SESSION_IDENTITY_VARS:
+        if name in command_s:
+            return AccessDecision(False, "dwd_identity_tamper", detail=name)
     return AccessDecision(True, "arguments_allowed")
 
 
