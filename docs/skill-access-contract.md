@@ -61,7 +61,10 @@ so after migration nothing relies on that rule.
 2. session env `HERMES_SESSION_USER_ID` when it contains `@`, else
 3. an optional mapping file (config `skills.user_map_file`, JSON
    `{"<user id>": "<email>"}`) for channels whose user id is not an email, else
-4. unknown.
+4. the session key of the API route (`X-Hermes-Session-Key`): `owui:<email>` is
+   that email; `<channel>:<number>` (for example `whatsapp:31612345678`) is the
+   email the `skills.user_map_file` maps the number to, else
+5. unknown.
 
 Admins (agent side): the governance policy `bootstrap_admins`.
 

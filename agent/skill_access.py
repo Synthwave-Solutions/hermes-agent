@@ -9,6 +9,7 @@ are admin-configured and stay as they are.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import time
@@ -115,7 +116,29 @@ def current_viewer_email() -> Optional[str]:
         user_id = str(os.getenv("HERMES_SESSION_USER_ID", "") or "").strip()
     if "@" in user_id:
         return _norm(user_id)
-    return _mapped_email(user_id) or None
+    if user_id and (email := _mapped_email(user_id)):
+        return email
+    return _session_key_email()
+
+
+def _session_key_email() -> Optional[str]:
+    """Messaging bridges on the API route declare who is asking only through the session key
+    (``X-Hermes-Session-Key``): ``owui:<email>`` or ``<channel>:<number>`` such as
+    ``whatsapp:31612345678``. A number counts only when ``skills.user_map_file`` maps it."""
+    try:
+        from gateway.session_context import get_session_env
+        key = str(get_session_env("HERMES_SESSION_KEY", "") or "").strip()
+    except Exception:
+        key = str(os.getenv("HERMES_SESSION_KEY", "") or "").strip()
+    channel, _, ident = key.partition(":")
+    if not ident:
+        return None
+    if channel.lower() == "owui" and re.fullmatch(r"[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}", ident):
+        return _norm(ident)
+    if re.fullmatch(r"\+?\d{8,15}", ident):
+        digits = ident.lstrip("+")
+        return _mapped_email(digits) or _mapped_email(f"{channel}:{digits}") or None
+    return None
 
 
 def viewer_is_admin(email: Optional[str]) -> bool:

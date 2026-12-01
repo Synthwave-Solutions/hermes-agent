@@ -123,3 +123,35 @@ def test_index_sees_access_change_without_skill_md_change(home, monkeypatch):
     access = home / "skills" / "alice-notes" / ACCESS_FILE
     access.write_text(json.dumps({"version": 1, "owner_email": ALICE, "visibility": "org"}))
     assert "alice-notes" in _index_as(monkeypatch, BOB)
+
+
+def test_viewer_from_messaging_session_key(monkeypatch, tmp_path):
+    """The API route only carries the session key (X-Hermes-Session-Key); a mapped
+    number or an owui:<email> key identifies the person, anything else stays unknown."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.delenv("HERMES_SESSION_USER_ID", raising=False)
+    monkeypatch.setenv("HERMES_SESSION_KEY", "whatsapp:31612345678")
+    assert current_viewer_email() is None, "unmapped number stays unknown"
+    (tmp_path / "users.json").write_text(json.dumps({"31612345678": "Bob@Example.com"}))
+    (tmp_path / "config.yaml").write_text("skills:\n  user_map_file: users.json\n")
+    assert current_viewer_email() == BOB
+    monkeypatch.setenv("HERMES_SESSION_KEY", "whatsapp:+31612345678")
+    assert current_viewer_email() == BOB
+    monkeypatch.setenv("HERMES_SESSION_KEY", "whatsapp:31699999999")
+    assert current_viewer_email() is None
+    monkeypatch.setenv("HERMES_SESSION_KEY", "owui:Alice@Example.com")
+    assert current_viewer_email() == ALICE
+    monkeypatch.setenv("HERMES_SESSION_KEY", "3f9a1c2b7d4e")  # a plain web session id
+    assert current_viewer_email() is None
+    monkeypatch.setenv("HERMES_SESSION_KEY", "whatsapp:31612345678")
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", ALICE)
+    assert current_viewer_email() == ALICE, "an explicit user id wins over the key"
+
+
+def test_whatsapp_partner_index_shows_own_private_skills(home, monkeypatch):
+    (home / "users.json").write_text(json.dumps({"31612345678": BOB}))
+    (home / "config.yaml").write_text("skills:\n  user_map_file: users.json\n")
+    monkeypatch.delenv("HERMES_SESSION_USER_ID", raising=False)
+    monkeypatch.setenv("HERMES_SESSION_KEY", "whatsapp:31612345678")
+    index = build_skills_system_prompt()
+    assert "bob-notes" in index and "alice-notes" not in index and "org-guide" in index
