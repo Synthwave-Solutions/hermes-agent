@@ -16,6 +16,7 @@ import hashlib
 import importlib
 import logging
 import os
+import re
 import threading
 from typing import Optional
 
@@ -1059,6 +1060,19 @@ def _should_skip_container_guards(env_type: str, has_host_access: bool = False) 
         return False
 
 
+_SECRET_FLAG_RE = re.compile(
+    r"(?i)(--?[\w-]*(?:password|passwd|wachtwoord|token|secret|api[-_]?key)[\w-]*)(=|\s+)('[^']*'|\"[^\"]*\"|\S+)")
+_ASSIGNED_VALUE_RE = re.compile(r"=('[^']*'|\"[^\"]*\"|\S+)")
+
+
+def _log_safe_command(command: str) -> str:
+    """A command for log lines: values after secret-looking flags and after any ``=`` masked,
+    clipped to 200 chars, with the original length. Never logs a password passed on the CLI."""
+    masked = _SECRET_FLAG_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", command)
+    masked = _ASSIGNED_VALUE_RE.sub("=***", masked)
+    return f"{masked[:200]} ({len(command)} chars)"
+
+
 def _user_deny_block(command: str) -> dict | None:
     """The operator's ``approvals.deny`` rules are documented as never bypassable — not by yolo,
     not by mode=off, and not by an isolated container either: they express intent about what the
@@ -1066,7 +1080,7 @@ def _user_deny_block(command: str) -> dict | None:
     deny_pattern = _match_user_deny_rule(command)
     if deny_pattern is None:
         return None
-    logger.warning("User deny rule %r blocked command: %s", deny_pattern, command[:200])
+    logger.warning("User deny rule %r blocked command: %s", deny_pattern, _log_safe_command(command))
     return _user_deny_block_result(deny_pattern)
 
 
@@ -1082,16 +1096,16 @@ def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
 
     is_hardline, hardline_desc = detect_hardline_command(command)
     if is_hardline:
-        logger.warning("Hardline block: %s (command: %s)", hardline_desc, command[:200])
+        logger.warning("Hardline block: %s (command: %s)", hardline_desc, _log_safe_command(command))
         return _hardline_block_result(hardline_desc, command)
     runtime_target = command_deletes_runtime(command)
     if runtime_target:
-        logger.warning("Runtime self-delete block: %s (command: %s)", runtime_target, command[:200])
+        logger.warning("Runtime self-delete block: %s (command: %s)", runtime_target, _log_safe_command(command))
         return _hardline_block_result(f"recursive/any delete of {runtime_target}", command)
     if sudo_guard:
         is_sudo_guess, sudo_guess_desc = _check_sudo_stdin_guard(command)
         if is_sudo_guess:
-            logger.warning("Sudo stdin guard block: %s (command: %s)", sudo_guess_desc, command[:200])
+            logger.warning("Sudo stdin guard block: %s (command: %s)", sudo_guess_desc, _log_safe_command(command))
             return _sudo_stdin_block_result(sudo_guess_desc)
     return _user_deny_block(command)
 
@@ -1212,7 +1226,7 @@ def _check_profile_scope_guard(command: str, cwd: str | None = None):
         if allowed:
             return None
         logger.warning("Profile-scope block [%s]: %s (command: %s)",
-                       profile, reason, command[:200])
+                       profile, reason, _log_safe_command(command))
         return {"approved": False,
                 "message": (f"Blocked by profile scope ({profile}): {reason}. "
                             f"This profile may only operate within its assigned "
