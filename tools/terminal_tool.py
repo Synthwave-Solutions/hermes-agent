@@ -1555,6 +1555,11 @@ def terminal_tool(
             raise _Rejected(_error_json(
                 _scope_block.get("message", "Blocked by profile scope."), status="blocked",
             ))
+        # Per-user skill access: a command naming a skill dir the viewer may not read (another
+        # user's private skill, a use_only skill) is refused like force-proof scope. Heuristic,
+        # see docs/skill-access-contract.md; no-op for an unknown viewer.
+        if _skill_access_block(command, _guard_cwd):
+            raise _Rejected(_error_json(_SKILL_ACCESS_BLOCK, status="blocked"))
 
         # Pre-exec security checks (tirith + dangerous command detection);
         # force=True means the user already confirmed.
@@ -1593,6 +1598,19 @@ def terminal_tool(
         return _metered(None if _host_local else plan, _degraded_result(e, task_id), error_class="tool_error")
     except Exception as e:
         return _metered(None if _host_local else plan, _fatal_error_json(e), error_class="exception")
+
+
+_SKILL_ACCESS_BLOCK = ("Blocked: this command refers to a skill whose files you may not read. "
+                       "Use skills_list and skill_view to work with skills.")
+
+
+def _skill_access_block(command: str, cwd: str | None) -> bool:
+    try:
+        from agent.skill_access import command_references_protected_skill
+        return command_references_protected_skill(command, cwd)
+    except Exception:
+        logger.debug("skill access command check failed", exc_info=True)
+        return False
 
 
 def check_terminal_requirements() -> bool:

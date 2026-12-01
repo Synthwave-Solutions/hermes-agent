@@ -256,6 +256,58 @@ def _filter_read_blocked_search_results(result, task_id: str = "default") -> int
     return omitted
 
 
+def _check_skill_access_path(filepath: str, mode: str = "read", task_id: str = "default",
+                             missing: str = "File not found") -> str | None:
+    """Per-user skill access (docs/skill-access-contract.md): a path inside a skill dir the viewer
+    may not read (another user's private skill, or a ``use_only`` skill) reads as missing; a write
+    there, or to a skill's ``.access.json``, is refused. No-op for an unknown viewer and for
+    container backends whose paths are not host paths."""
+    try:
+        if _uses_container_paths(task_id):
+            return None
+        from agent.skill_access import blocked_skill_path
+        reason = blocked_skill_path(_resolve_path_for_task(filepath, task_id), mode)
+    except Exception:
+        logger.debug("skill access path check failed", exc_info=True)
+        return None
+    if reason == "hidden":
+        return f"{missing}: {filepath}"
+    return reason
+
+
+def _filter_skill_access_search_results(result, task_id: str = "default") -> None:
+    """Drop search hits inside skill dirs the viewer may not read (in-place, silently: counting
+    them would reveal that something is there)."""
+    try:
+        if _uses_container_paths(task_id):
+            return
+        from agent.skill_access import blocked_skill_path, protected_skill_dirs
+        dirs = protected_skill_dirs("read")
+    except Exception:
+        logger.debug("skill access search filter failed", exc_info=True)
+        return
+    if not dirs:
+        return
+
+    removed = 0
+
+    def _allowed(path: str) -> bool:
+        nonlocal removed
+        if blocked_skill_path(_resolved_match_path(path, task_id), "read", dirs) is None:
+            return True
+        removed += 1
+        return False
+
+    if getattr(result, "matches", None):
+        result.matches = [m for m in result.matches if _allowed(m.path)]
+    if getattr(result, "files", None):
+        result.files = [f for f in result.files if _allowed(f)]
+    if getattr(result, "counts", None):
+        result.counts = {f: c for f, c in result.counts.items() if _allowed(f)}
+    if removed and isinstance(getattr(result, "total_count", None), int):
+        result.total_count = max(0, result.total_count - removed)
+
+
 def _profile_scope_mod():
     """Lazy-load ~/.hermes/profile_scope.py via the shared bridge
     (``tools/profile_scope_bridge.py``, cached there). None on failure."""
@@ -844,6 +896,9 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT, 
         _scope_err = _check_profile_scope_path(path, "read", task_id)
         if _scope_err:
             return json.dumps({"error": _scope_err})
+        _skill_err = _check_skill_access_path(path, "read", task_id)
+        if _skill_err:
+            return tool_error(_skill_err)
 
         device_base = None if Path(path).expanduser().is_absolute() else _resolve_base_dir(task_id)
         if _is_blocked_device(path, base_dir=device_base):
@@ -1087,6 +1142,7 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
     """
     # write_file checks the binary-document guard before the mirror guard.
     err = (_check_profile_scope_path(path, "write", task_id)
+           or _check_skill_access_path(path, "write", task_id)
            or _check_sensitive_path(path, task_id)
            or _check_binary_document_write(path, task_id)
            or _check_protected_instruction_write([path], task_id)
@@ -1195,7 +1251,8 @@ def patch_tool(mode: str = "replace", path: str | None = None, old_string: str |
     # Profile-scope / governance / private-actor guard (SynthPulse) on every
     # path the patch names, V4A header paths included.
     for _p in _paths_to_check:
-        scope_err = _check_profile_scope_path(_p, "write", task_id)
+        scope_err = (_check_profile_scope_path(_p, "write", task_id)
+                     or _check_skill_access_path(_p, "write", task_id))
         if scope_err:
             return tool_error(scope_err)
     precheck_err = _write_precheck_error(_paths_to_check, _content_write_paths, task_id, cross_profile)
@@ -1308,6 +1365,9 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
         _scope_err = _check_profile_scope_path(path, "read", task_id)
         if _scope_err:
             return json.dumps({"error": _scope_err}, ensure_ascii=False)
+        _skill_err = _check_skill_access_path(path, "read", task_id, missing="Path not found")
+        if _skill_err:
+            return tool_error(_skill_err)
         try:
             resolved_search_path = str(_resolve_path_for_task(path, task_id))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -1333,6 +1393,7 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
         # Per-result profile-scope filter: drop matches that resolve outside
         # a SCOPED profile's allowed folders (no-op for everyone else).
         omitted += _filter_profile_scope_search_results(result, task_id)
+        _filter_skill_access_search_results(result, task_id)
         for m in getattr(result, "matches", None) or ():
             if getattr(m, "content", None):
                 m.content = redact_sensitive_text(

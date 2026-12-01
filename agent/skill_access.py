@@ -171,3 +171,128 @@ def hidden_skill_files(root: Path, rels: Iterable[str], viewer: Optional[str]) -
         if not may_list(read_access(skill_md.parent), viewer):
             hidden.add(str(skill_md))
     return frozenset(hidden)
+
+
+# --- File and terminal guard -------------------------------------------------------------------
+# read_file / search_files / write_file / patch and the terminal must not reach around skill_view:
+# a skill dir in a gated root whose .access.json makes it unreadable (or not editable) for the
+# viewer is refused there too. Only active for a known viewer and only when a gated root holds
+# any .access.json, so a plain workstation pays one shallow glob per call and nothing else.
+
+SKILL_WRITE_DENIED = ("Blocked: this path belongs to a skill of another user. Only its owner or "
+                      "an admin may change it; use skill_manage for your own skills.")
+ACCESS_WRITE_DENIED = ("Blocked: skill access files (.access.json) are managed by the WebUI and "
+                       "may only be changed by an admin.")
+_MAX_SKILL_DEPTH = 3  # root/<skill> and root/<category>/<skill> (plus one spare level)
+
+
+def _real(path: Path | str) -> Path:
+    try:
+        return Path(os.path.realpath(os.path.expanduser(str(path))))
+    except (OSError, ValueError):
+        return Path(str(path))
+
+
+def gated_skill_roots() -> list[Path]:
+    """Real paths of the user-writable skill roots: the profile skills dir and ``skills.create_dir``."""
+    roots: list[Path] = []
+    try:
+        from agent.skill_utils import TIER_CREATE_DIR, TIER_LOCAL
+        from tools.skills_tool import _skills_dir, skill_search_dirs
+        candidates = [_skills_dir()]
+        with suppress(Exception):
+            candidates += [d for t, d in skill_search_dirs()[0] if t in (TIER_LOCAL, TIER_CREATE_DIR)]
+    except Exception:
+        logger.debug("Skill roots lookup failed", exc_info=True)
+        return roots
+    for candidate in candidates:
+        real = _real(candidate)
+        if real not in roots and real.is_dir():
+            roots.append(real)
+    return roots
+
+
+def _access_dirs(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for depth in range(1, _MAX_SKILL_DEPTH + 1):
+        with suppress(OSError):
+            found += [f.parent for f in root.glob("/".join(["*"] * depth) + "/" + ACCESS_FILE)]
+    return found
+
+
+def protected_skill_dirs(mode: str = "read", viewer: Optional[str] = None) -> list[Path]:
+    """Real paths of gated skill dirs the current viewer may not read (``mode="read"``: not
+    listable, or ``use_only`` for a non-owner non-admin) or not change (``mode="write"``).
+    Empty for an unknown viewer (local operator, unmapped channel user)."""
+    viewer = _norm(viewer) or current_viewer_email()
+    if not viewer:
+        return []
+    out: list[Path] = []
+    admin: Optional[bool] = None
+    for root in gated_skill_roots():
+        for skill_dir in _access_dirs(root):
+            access = read_access(skill_dir)
+            if mode == "read":
+                if admin is None:
+                    admin = viewer_is_admin(viewer)
+                allowed = may_read(access, viewer, admin)
+            else:
+                allowed = may_manage(access, viewer)
+            if not allowed:
+                out.append(_real(skill_dir))
+    return out
+
+
+def _inside(path: Path, parent: Path) -> bool:
+    return path == parent or path.is_relative_to(parent)
+
+
+def blocked_skill_path(path: Path | str, mode: str = "read",
+                       protected: Optional[list[Path]] = None) -> Optional[str]:
+    """Why *path* (absolute) is off limits for the current viewer, else None.
+
+    ``"hidden"`` for a read inside a protected skill dir (callers answer as for a missing file),
+    :data:`SKILL_WRITE_DENIED` / :data:`ACCESS_WRITE_DENIED` for writes."""
+    real = _real(path)
+    if mode != "read" and real.name.startswith(ACCESS_FILE):
+        viewer = current_viewer_email()
+        if viewer and not viewer_is_admin(viewer) and any(_inside(real, r) for r in gated_skill_roots()):
+            return ACCESS_WRITE_DENIED
+    dirs = protected if protected is not None else protected_skill_dirs(mode)
+    if any(_inside(real, d) for d in dirs):
+        return "hidden" if mode == "read" else SKILL_WRITE_DENIED
+    return None
+
+
+_SHELL_SPLIT = str.maketrans({c: " " for c in "=:,;|&<>()`'\"{}"})
+_GLOB_CHARS = frozenset("*?[")
+
+
+def command_references_protected_skill(command: str, cwd: Optional[str] = None) -> bool:
+    """Conservative check: does a shell *command* name a skill dir (or a file in it) that the
+    viewer may not read? Matches the absolute path as a substring, and every word of the command
+    resolved against *cwd* (``~`` expanded, globs expanded). It cannot see paths built at run
+    time (variables, ``cd`` then a relative path, decoding) or a recursive read of a parent dir."""
+    if not command:
+        return False
+    dirs = protected_skill_dirs("read")
+    if not dirs:
+        return False
+    if any(str(d) in command for d in dirs):
+        return True
+    import glob as _glob
+    base = _real(cwd) if cwd else _real(os.getcwd())
+    if any(_inside(base, d) for d in dirs):  # already sitting in a protected skill dir
+        return True
+    for word in command.translate(_SHELL_SPLIT).split():
+        if word.startswith("-"):
+            continue
+        expanded = os.path.expanduser(os.path.expandvars(word))
+        candidate = Path(expanded) if os.path.isabs(expanded) else base / expanded
+        targets = [candidate]
+        if _GLOB_CHARS & set(expanded):
+            with suppress(Exception):
+                targets += [Path(p) for p in _glob.glob(str(candidate))[:500]]
+        if any(_inside(_real(t), d) for t in targets for d in dirs):
+            return True
+    return False
