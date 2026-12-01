@@ -388,6 +388,12 @@ def _locate_for_write(name: str, action: str, not_found_suffix: str = ""):
     if not existing:
         return None, _err(_skill_not_found_error(name, not_found_suffix))
     skill_dir = existing["path"]
+    from agent.skill_access import current_viewer_email, may_list, may_manage, read_access
+    access, viewer = read_access(skill_dir), current_viewer_email()
+    if not may_list(access, viewer) and not may_manage(access, viewer):
+        return None, _err(_skill_not_found_error(name, not_found_suffix))
+    if not may_manage(access, viewer):
+        return None, _err(f"Skill '{name}' belongs to another user; only its owner or an admin may {action} it.")
     guard = _background_review_delete_guard(name, skill_dir) if action == "delete" else None
     return (None, guard) if guard else (skill_dir, None)
 
@@ -478,6 +484,9 @@ def _create_skill(name: str, content: str, category: str | None = None) -> dict[
         with suppress(OSError):  # rmdir, not rmtree: only an empty dir goes, anything foreign stays
             skill_dir.rmdir()
         return guard
+    from agent.skill_access import current_viewer_email, write_access_if_absent
+    if viewer := current_viewer_email():  # new skills are private to their creator
+        write_access_if_absent(skill_dir, viewer)
     root = _skills_dir()  # display relative under the profile dir; absolute under skills.create_dir
     display = skill_dir.relative_to(root) if skill_dir.is_relative_to(root) else skill_dir
     result = {
