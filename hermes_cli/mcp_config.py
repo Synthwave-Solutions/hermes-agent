@@ -674,6 +674,12 @@ def cmd_mcp_add(args):
             server_config["env"] = explicit_env
     if raw_connect_timeout is not None:
         server_config["connect_timeout"] = raw_connect_timeout
+    raw_oauth_timeout = getattr(args, "oauth_timeout", None)
+    if raw_oauth_timeout is not None:
+        if not url or auth_type != "oauth":
+            _error("--oauth-timeout only applies to HTTP servers added with --auth oauth")
+            return
+        server_config["oauth"] = {**(server_config.get("oauth") or {}), "timeout": raw_oauth_timeout}
 
     if not _validate_or_warn(name, server_config):
         _record(False)
@@ -683,8 +689,15 @@ def cmd_mcp_add(args):
 
     print()
     print(color(f"  Connecting to '{name}'...", Colors.CYAN))
+    # With OAuth the first probe IS the browser login, so it must wait for the oauth.timeout callback
+    # window like `hermes mcp login` does; the plain 30 s connect bound cut the user off mid-login and
+    # the server was never saved.
+    probe_timeout = None
+    if server_config.get("auth") == "oauth":
+        from tools.mcp_oauth import login_connect_timeout
+        probe_timeout = login_connect_timeout(server_config)
     try:
-        tools = _probe_single_server(name, server_config)
+        tools = _probe_single_server(name, server_config, connect_timeout=probe_timeout)
     except Exception as exc:
         _error(f"Failed to connect: {_probe_failure_reason(exc)}")
         _info(_probe_failure_next_step(name, exc))
