@@ -31,6 +31,9 @@ def build_mcp_parser(subparsers, *, cmd_mcp: Callable) -> None:
         "--connect-timeout", type=float,
         help="Timeout in seconds for initial connection and tool discovery")
     mcp_add_p.add_argument(
+        "--oauth-timeout", type=float,
+        help="With --auth oauth: seconds to wait for the browser login callback (default 300)")
+    mcp_add_p.add_argument(
         "--env", nargs="*", default=[], help="Environment variables for stdio servers (KEY=VALUE)")
 
     mcp_rm_p = mcp_sub.add_parser("remove", aliases=["rm"], help="Remove an MCP server")

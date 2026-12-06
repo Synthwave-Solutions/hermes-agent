@@ -49,9 +49,13 @@ xlock="/tmp/.X${HERMES_BD_DISPLAY_NUM}-lock"
 if [[ -e "$xlock" ]] && ! kill -0 "$(tr -d ' ' < "$xlock" 2>/dev/null)" 2>/dev/null; then
   rm -f "$xlock" "/tmp/.X11-unix/X${HERMES_BD_DISPLAY_NUM}"  # no-tmp: ok — X11 display socket, fixed by the protocol
 fi
-: > "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
+# Replace only THIS display's cookie. Truncating the file wiped the entry of an X server that was still
+# running on another number (a second launch beside a surviving Xvnc), so every client of that live
+# screen, the bot's Chromium included, failed with "Authorization required" until a full restart.
+touch "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
 # The cookie goes in on stdin, not argv: a command line is readable by every local user via ps.
 xauth -q -f "$XAUTHORITY" source - <<COOKIE
+remove $DISPLAY
 add $DISPLAY MIT-MAGIC-COOKIE-1 $(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 COOKIE
 
