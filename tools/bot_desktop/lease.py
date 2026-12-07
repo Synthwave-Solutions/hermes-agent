@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from hermes_constants import get_hermes_home, hermes_home_key, secure_parent_dir
+from tools.bot_desktop import desktop_dirname
 
 try:
     import fcntl
@@ -76,7 +77,7 @@ def _path(profile_key: Optional[str]) -> Path:
     """``profile_key`` is the HERMES_HOME path of the profile whose lease is meant (the RFB bridge
     serves several profiles from one process); ``None`` means the current profile."""
     home = Path(profile_key) if profile_key else get_hermes_home()
-    return home / "bot-desktop" / "lease.json"
+    return home / desktop_dirname() / "lease.json"
 
 
 def _read(path: Path) -> Lease:
@@ -249,7 +250,7 @@ def assert_agent_may_act(profile_key: Optional[str] = None) -> Lease:
 def _reset_for_tests() -> None:
     with _lock:
         _listeners.clear()
-    p = get_hermes_home() / "bot-desktop" / "lease.json"
+    p = get_hermes_home() / desktop_dirname() / "lease.json"
     for f in (p, p.with_suffix(".lock"), p.with_suffix(".json.tmp")):
         try:
             f.unlink()
