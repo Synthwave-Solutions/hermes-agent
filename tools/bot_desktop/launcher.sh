@@ -43,17 +43,31 @@ export XAUTHORITY="$HERMES_BD_XAUTH"
 # Stale lock files from a crashed server block restart; a lock whose pid is alive belongs to a
 # running server (another profile may have taken this number) and is never touched — Xvnc then
 # fails to start on it and runtime.py reports that instead of us disrupting the other desktop.
+# The state dir (Xauthority, rfb.sock) can be shared by processes that do NOT share /tmp (e.g. a
+# gateway and a WebUI container on one HERMES_HOME volume), so the X lock check below cannot see the
+# other side's server. A live rfb.sock means a desktop already runs on this state dir: leave its
+# Xauthority and socket alone and stop, instead of rotating the cookie under a running server.
+if [[ -S "$HERMES_BD_SOCKET" ]] && python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(sys.argv[1])' "$HERMES_BD_SOCKET" 2>/dev/null; then
+  echo "launcher: a desktop already serves $HERMES_BD_SOCKET; not touching Xauthority or the socket" >&2
+  exit 3
+fi
 rm -f "$HERMES_BD_SOCKET"
 # no-tmp: ok — the X11 protocol fixes its lock and socket under /tmp; this is not our scratch dir
 xlock="/tmp/.X${HERMES_BD_DISPLAY_NUM}-lock"
 if [[ -e "$xlock" ]] && ! kill -0 "$(tr -d ' ' < "$xlock" 2>/dev/null)" 2>/dev/null; then
   rm -f "$xlock" "/tmp/.X11-unix/X${HERMES_BD_DISPLAY_NUM}"  # no-tmp: ok — X11 display socket, fixed by the protocol
 fi
+# A live server on this display only knows the cookie it was started with: never rotate the file
+# under it (clients would get "Authorization required"). Write a fresh cookie only when no server runs.
+if [[ -e "$xlock" ]] && kill -0 "$(tr -d ' ' < "$xlock" 2>/dev/null)" 2>/dev/null && [[ -s "$XAUTHORITY" ]]; then
+  echo "launcher: X server on $DISPLAY already running; keeping the existing Xauthority cookie" >&2
+else
 : > "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
 # The cookie goes in on stdin, not argv: a command line is readable by every local user via ps.
 xauth -q -f "$XAUTHORITY" source - <<COOKIE
 add $DISPLAY MIT-MAGIC-COOKIE-1 $(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 COOKIE
+fi
 
 # ---- look: dark theme from whatever the host ships (first match wins), Hermes wallpaper ----
 pick_theme() { local d t; for t in "$@"; do for d in /usr/share/themes "$HOME/.themes"; do [[ -d "$d/$t" ]] && { echo "$t"; return; }; done; done; echo "$1"; }
