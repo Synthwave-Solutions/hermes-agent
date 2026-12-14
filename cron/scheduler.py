@@ -2371,7 +2371,9 @@ class _CronRunScope:
 
     HERMES_SESSION_* are deliberately NOT seeded from job["origin"]: it is delivery metadata, not
     a sender, and terminal/tts/skills/send_message tools would act as if the origin user were
-    driving the agent. Delivery reads job["origin"] / HERMES_CRON_AUTO_DELIVER_* directly.
+    driving the agent. Delivery reads job["origin"] / HERMES_CRON_AUTO_DELIVER_* directly. The one
+    exception is HERMES_SESSION_USER_ID, which carries the job's ``owner_email`` (the governed
+    principal the run already acts for), never an origin user id.
     """
 
     def __init__(self, job: dict, job_id: str, execution_id: Optional[str]):
@@ -2398,6 +2400,10 @@ class _CronRunScope:
             # #53027, #63142.
             async_delivery=False,
             cwd=self.workdir or "",
+            # The job OWNER (the governance subject, not the origin chat) is who the run acts for:
+            # tools and profile scopes that resolve a per-user root or identity read it from
+            # HERMES_SESSION_USER_ID, as they do for the owner's own WebUI turns.
+            user_id=str(job.get("owner_email") or "").strip().lower(),
         )
         for name in _CRON_DELIVERY_VARS:
             _VAR_MAP[name].set("")
