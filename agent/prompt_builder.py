@@ -1476,14 +1476,22 @@ def _build_skills_system_prompt_inner(
     # inside the gateway, a git pull of an external dir) never clears this process's LRU, so a key of
     # config alone served the pre-change index to every running session until restart (#92313).
     manifest = _build_skills_manifest(skills_dir)
+    extra_manifests = {d: _build_skills_manifest(d) for _, d in extra_roots}
     files = frozenset((rel, *sig) for rel, sig in manifest.items())
-    files |= {(str(d), rel, *sig) for _, d in extra_roots for rel, sig in _build_skills_manifest(d).items()}
+    files |= {(str(d), rel, *sig) for d, m in extra_manifests.items() for rel, sig in m.items()}
+    # Per-user access (.access.json) gates the user-writable roots only: the profile dir and
+    # skills.create_dir. Viewer and hidden set are in the key so users never share an index.
+    from agent.skill_access import current_viewer_email, hidden_skill_files
+    from agent.skill_utils import TIER_CREATE_DIR
+    viewer = current_viewer_email()
+    hidden = hidden_skill_files(skills_dir, manifest, viewer).union(
+        *(hidden_skill_files(d, extra_manifests[d], viewer) for t, d in extra_roots if t == TIER_CREATE_DIR))
     cache_key = (
         str(skills_dir), tuple((t, str(d)) for t, d in extra_roots), files,
         tuple(sorted(str(t) for t in (available_tools or set()))),
         tuple(sorted(str(ts) for ts in (available_toolsets or set()))),
         _platform_hint, tuple(sorted(disabled)), tuple(sorted(compact_categories or ())),
-        _oneshot_prompt_variant(), tuple(plugin_rows),
+        _oneshot_prompt_variant(), tuple(plugin_rows), viewer, tuple(sorted(hidden)),
     )
     snapshot = _load_skills_snapshot(skills_dir, manifest)
     app_gated = snapshot is not None and any(
@@ -1529,7 +1537,8 @@ def _build_skills_system_prompt_inner(
             category_descriptions.setdefault(cat, cat_desc)
     resolved = resolve_skill_catalog([
         {**entry, "name": _entry_name(entry), "path": entry["root"] / entry["rel"],
-         "visible": ok and not hides(entry.get("skill_name") or "", entry.get("conditions") or {})}
+         "visible": ok and not hides(entry.get("skill_name") or "", entry.get("conditions") or {})
+         and str(entry["root"] / entry["rel"]) not in hidden}
         for entry, ok in rows])
     visible_entries = [e for e in resolved
                        if e["visible"] and e["status"] != "shadowed" and not is_disabled_entry(e, disabled)]

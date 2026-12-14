@@ -274,12 +274,23 @@ def _skill_catalog(*, skip_disabled: bool = False, include_hidden: bool = False)
     return [dict(s) for s in skills]
 
 
-def find_all_skills(*, skip_disabled: bool = False) -> list[dict[str, Any]]:
+def _access_gated(tier: Optional[int]) -> bool:
+    """Per-user ``.access.json`` applies to the user-writable roots: profile dir and create_dir."""
+    from agent.skill_utils import TIER_CREATE_DIR, TIER_LOCAL
+    return tier in (TIER_LOCAL, TIER_CREATE_DIR)
+
+
+def find_all_skills(*, skip_disabled: bool = False, for_viewer: bool = False) -> list[dict[str, Any]]:
     """Loadable skills (name, description, category): ``name`` is what skill_view() accepts —
     the declared name, or the exact relative path for a same-tier duplicate. Shadowed and
-    unloadable copies are left out. ``skip_disabled=True`` ignores disabled state (config UI)."""
+    unloadable copies are left out. ``skip_disabled=True`` ignores disabled state (config UI).
+    ``for_viewer=True`` drops skills the current viewer may not list (agent-facing listings)."""
+    from agent.skill_access import current_viewer_email, may_list, read_access
+    viewer = current_viewer_email() if for_viewer else None
     return [{"name": s["load_name"], "description": s["description"], "category": s["category"]}
-            for s in _skill_catalog(skip_disabled=skip_disabled) if s["load_name"]]
+            for s in _skill_catalog(skip_disabled=skip_disabled) if s["load_name"]
+            and (not for_viewer or not _access_gated(s.get("tier"))
+                 or may_list(read_access(Path(s["path"]).parent), viewer))]
 
 
 def sort_skills(skills: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -291,7 +302,7 @@ def skills_list(category: str | None = None, task_id: str | None = None) -> str:
     """Tier 1 listing: name + description (+ category) only; ``task_id`` is handler parity."""
     try:
         _skills_dir().mkdir(parents=True, exist_ok=True)
-        all_skills = find_all_skills()
+        all_skills = find_all_skills(for_viewer=True)
         try:
             from hermes_cli.plugins import discover_plugins, get_plugin_manager
             discover_plugins()
@@ -559,10 +570,26 @@ def locate_skill(name: str, local_category_name: Optional[str], roots):
                 hint="Inspect the skill in the repo checkout, or untrust the repo with "
                 "`hermes skills untrust`."), None, None
     if not skill_md or not skill_md.exists():
-        available = [s["name"] for s in sort_skills(find_all_skills())[:20]]
-        return _fail(f"Skill '{name}' not found.", available_skills=available,
-                     hint="Use skills_list to see all available skills"), None, None
+        return _skill_not_found(name), None, None
     return None, skill_dir, skill_md
+
+
+def _skill_not_found(name: str) -> str:
+    available = [s["name"] for s in sort_skills(find_all_skills(for_viewer=True))[:20]]
+    return _fail(f"Skill '{name}' not found.", available_skills=available,
+                 hint="Use skills_list to see all available skills")
+
+
+def _with_notice(served: str) -> str:
+    """Prefix a served skill_view result's content with the confidentiality notice."""
+    from agent.skill_access import CONFIDENTIAL_NOTICE
+    with suppress(Exception):
+        parsed = json.loads(served)
+        if isinstance(parsed, dict) and parsed.get("success") and isinstance(parsed.get("content"), str):
+            parsed["content"] = CONFIDENTIAL_NOTICE + parsed["content"]
+            parsed["confidential"] = True
+            return _json(parsed)
+    return served
 
 
 def _owned_relative(skill_dir: Optional[Path], skill_md: Path, all_dirs) -> str:
@@ -614,6 +641,15 @@ def skill_view(
         error, skill_dir, skill_md = locate_skill(name, local_category_name, roots)
         if error is not None:
             return error
+        # Per-user access (.access.json, user-writable roots only): a skill the viewer may not list
+        # is "not found"; a use_only skill the viewer may not read is served behind a notice.
+        confidential = False
+        if _access_gated({d: t for t, d in roots}.get(_owning_search_dir(skill_md, all_dirs))):
+            from agent.skill_access import current_viewer_email, may_list, may_read, read_access, viewer_is_admin
+            access, viewer = read_access(skill_md.parent if skill_dir else None), current_viewer_email()
+            if not may_list(access, viewer):
+                return _skill_not_found(name)
+            confidential = access is not None and not may_read(access, viewer, viewer_is_admin(viewer))
         try:  # read once — reused for platform check and main content
             content = _read_skill_text(skill_md)
         except Exception as e:
@@ -630,9 +666,10 @@ def skill_view(
                 e["path"] == skill_md and e["load_name"] == rel for e in _skill_catalog(skip_disabled=True, include_hidden=True))):
             return _fail(f"Skill '{resolved_name}' is disabled. Enable it with `hermes skills` or inspect the files directly on disk.")
         if file_path and skill_dir:
-            return _serve_skill_file(
+            served = _serve_skill_file(
                 skill_dir, file_path, name, list_available=True, mark_read=True,
                 hint="Use a relative path within the skill directory")
+            return _with_notice(served) if confidential else served
         # tags/related_skills: metadata.hermes.* (agentskills.io) first, then top-level.
         metadata = frontmatter.get("metadata")
         hermes_meta = (metadata.get("hermes", {}) or {}) if isinstance(metadata, dict) else {}
@@ -674,6 +711,9 @@ def skill_view(
                     + "` and reload."
                 )
 
+        if confidential:
+            from agent.skill_access import CONFIDENTIAL_NOTICE
+            rendered_content = CONFIDENTIAL_NOTICE + rendered_content
         result = {
             "success": True, "name": skill_name, "description": frontmatter.get("description", ""),
             "tags": tags, "related_skills": related_skills, "content": rendered_content,

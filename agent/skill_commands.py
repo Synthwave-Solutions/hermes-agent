@@ -476,7 +476,8 @@ def skill_command_collision_note(name: str) -> Optional[str]:
     return f"slash command /{cmd_name} unavailable — name taken by built-in; use /skill {name}"
 
 
-def _scan_skill_md(skill_md: Path, disabled: set, seen_names: set, commands: dict[str, dict[str, Any]]) -> None:
+def _scan_skill_md(skill_md: Path, disabled: set, seen_names: set, commands: dict[str, dict[str, Any]],
+                   access_gated: bool = False) -> None:
     """Register one SKILL.md in *commands* (no-op when filtered or colliding)."""
     from tools.skills_tool import _parse_frontmatter, skill_matches_apps, skill_matches_platform, skill_matches_environment
     if any(part in _SCAN_SKIP_PARTS for part in skill_md.parts):
@@ -511,6 +512,22 @@ def _scan_skill_md(skill_md: Path, disabled: set, seen_names: set, commands: dic
         return
     commands[cmd_key] = {"name": name, "description": description or f"Invoke the {name} skill",
                          "skill_md_path": str(skill_md), "skill_dir": str(skill_md.parent)}
+    # Per-user access: remember which commands need a viewer check (gated root + .access.json).
+    from agent.skill_access import ACCESS_FILE
+    if access_gated and (skill_md.parent / ACCESS_FILE).exists():
+        commands[cmd_key]["_access_gated"] = True
+
+
+def visible_skill_commands(commands: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """*commands* without the skills the current viewer may not list (another user's private
+    skill). The same mapping object when nothing is hidden, so cache identity holds."""
+    gated = [k for k, v in commands.items() if v.get("_access_gated")]
+    if not gated:
+        return commands
+    from agent.skill_access import current_viewer_email, may_list, read_access
+    viewer = current_viewer_email()
+    hidden = {k for k in gated if not may_list(read_access(commands[k]["skill_dir"]), viewer)}
+    return {k: v for k, v in commands.items() if k not in hidden} if hidden else commands
 
 
 def scan_skill_commands() -> dict[str, dict[str, Any]]:
@@ -532,7 +549,7 @@ def scan_skill_commands() -> dict[str, dict[str, Any]]:
     signature = _skill_dirs_signature()
     commands: dict[str, dict[str, Any]] = {}
     try:
-        from tools.skills_tool import _get_disabled_skill_names, _skill_catalog
+        from tools.skills_tool import _access_gated, _get_disabled_skill_names, _skill_catalog
         disabled = _get_disabled_skill_names()
         seen_names: set = set()
         # Only names skill_view resolves to exactly this file get a /command: the shared catalog applies
@@ -541,7 +558,8 @@ def scan_skill_commands() -> dict[str, dict[str, Any]]:
         for entry in _skill_catalog():
             if entry["status"] == "unique":
                 try:
-                    _scan_skill_md(Path(entry["path"]), disabled, seen_names, commands)
+                    _scan_skill_md(Path(entry["path"]), disabled, seen_names, commands,
+                                   access_gated=_access_gated(entry.get("tier")))
                 except Exception:
                     continue
     except Exception:
@@ -555,7 +573,7 @@ def scan_skill_commands() -> dict[str, dict[str, Any]]:
         # (file I/O, deferred imports) stays outside it.
         _skill_commands_by_key[key] = commands
         _skill_commands_sig_by_key[key] = signature
-    return commands
+    return visible_skill_commands(commands)
 
 
 # The most scopes the change watcher signs per pass (each is one ~1 ms stat walk).
@@ -625,7 +643,7 @@ def get_skill_commands() -> dict[str, dict[str, Any]]:
         # long-lived gateway's palette and dispatch see it without /reload-skills (CFG-8).
         current = _skill_dirs_signature()
         if current is None or scanned_at is None or current == scanned_at:
-            return cached
+            return visible_skill_commands(cached)
     # Scan outside the lock — file I/O and deferred imports; concurrent scans
     # are safe since each builds its own map.
     return scan_skill_commands()
@@ -774,7 +792,7 @@ def reload_skills() -> dict[str, Any]:
                 for command, info in _plugin_skill_commands.items():
                     if command not in before_commands:
                         before_commands[command] = info
-    before = command_snapshot(before_commands)
+    before = command_snapshot(visible_skill_commands(before_commands))  # stored views may be another viewer's
     with _publish_lock:
         # Clear the entire multi-slot cache: a skill edit could affect any
         # platform/profile combination, so every cached identity must rescan.

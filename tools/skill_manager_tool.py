@@ -388,6 +388,12 @@ def _locate_for_write(name: str, action: str, not_found_suffix: str = ""):
     if not existing:
         return None, _err(_skill_not_found_error(name, not_found_suffix))
     skill_dir = existing["path"]
+    from agent.skill_access import current_viewer_email, may_list, may_manage, read_access
+    access, viewer = read_access(skill_dir), current_viewer_email()
+    if not may_list(access, viewer) and not may_manage(access, viewer):
+        return None, _err(_skill_not_found_error(name, not_found_suffix))
+    if not may_manage(access, viewer):
+        return None, _err(f"Skill '{name}' belongs to another user; only its owner or an admin may {action} it.")
     guard = _background_review_delete_guard(name, skill_dir) if action == "delete" else None
     return (None, guard) if guard else (skill_dir, None)
 
@@ -450,11 +456,23 @@ def _clip(text: str, n: int, ellipsis: str) -> str:
 
 # --- Core actions -------------------------------------------------------------
 
+_NAME_UNAVAILABLE = "The skill name '{name}' is not available. Choose another name."
+
+
+def _hidden_from_viewer(skill_dir: Path) -> bool:
+    """True when *skill_dir* carries an ``.access.json`` the current viewer may not list."""
+    from agent.skill_access import current_viewer_email, may_list, read_access
+    access = read_access(skill_dir)
+    return access is not None and not may_list(access, current_viewer_email())
+
+
 def _create_skill(name: str, content: str, category: str | None = None) -> dict[str, Any]:
     if err := (_validate_name(name) or _validate_category(category)
                or _validate_frontmatter(content, new_skill=True) or _validate_content_size(content)):
         return _err(err)
     if existing := _find_skill(name):
+        if _hidden_from_viewer(existing["path"]):  # never confirm another user's private skill
+            return _err(_NAME_UNAVAILABLE.format(name=name))
         return _err(f"A skill named '{name}' already exists at {existing['path']}.")
     skill_dir = _resolve_skill_dir(name, category)
     from hermes_constants import mkdir_under_hermes_home
@@ -470,6 +488,8 @@ def _create_skill(name: str, content: str, category: str | None = None) -> dict[
                       and not any(skill_dir.iterdir()))
         except OSError:  # permissions / ACL
             usable = False
+        if not usable and _hidden_from_viewer(skill_dir):
+            return _err(_NAME_UNAVAILABLE.format(name=name))
         if not usable:
             return _err(f"Cannot create skill '{name}': {skill_dir} already exists (not an empty "
                         "directory, or unreadable). Choose another name, or move/remove that path and retry.")
@@ -478,6 +498,9 @@ def _create_skill(name: str, content: str, category: str | None = None) -> dict[
         with suppress(OSError):  # rmdir, not rmtree: only an empty dir goes, anything foreign stays
             skill_dir.rmdir()
         return guard
+    from agent.skill_access import current_viewer_email, write_access_if_absent
+    if viewer := current_viewer_email():  # new skills are private to their creator
+        write_access_if_absent(skill_dir, viewer)
     root = _skills_dir()  # display relative under the profile dir; absolute under skills.create_dir
     display = skill_dir.relative_to(root) if skill_dir.is_relative_to(root) else skill_dir
     result = {

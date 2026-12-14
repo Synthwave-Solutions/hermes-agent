@@ -8,6 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List
 
+from agent.skill_access import ACCESS_FILE
 from tools.skills_tool_setup import SkillReadinessStatus
 
 logger = logging.getLogger("tools.skills_tool")
@@ -56,7 +57,7 @@ def _available_skill_files(skill_dir: Path) -> dict[str, list[str]]:
     elsewhere); empty groups dropped."""
     groups: dict[str, list[str]] = {}
     for f in skill_dir.rglob("*"):
-        if not f.is_file() or f.name == "SKILL.md":
+        if not f.is_file() or f.name == "SKILL.md" or f.name.startswith(ACCESS_FILE):
             continue
         rel = f.relative_to(skill_dir).as_posix()
         top = rel.split("/", 1)[0] if "/" in rel else None
@@ -79,8 +80,9 @@ def _serve_skill_file(
     target = skill_root / file_path
     if path_error := validate_within_dir(target, skill_root):
         return _fail(path_error, **extra)
-    # is_file(), not exists(): a bare directory must take the not-found branch.
-    if not target.is_file():
+    # is_file(), not exists(): a bare directory must take the not-found branch. The access file is
+    # WebUI bookkeeping (owner email), never a skill file.
+    if not target.is_file() or target.name.startswith(ACCESS_FILE):
         listing = {} if not list_available else {
             "available_files": _available_skill_files(skill_root),
             "hint": "Use one of the available file paths listed above"}
