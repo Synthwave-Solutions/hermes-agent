@@ -260,12 +260,24 @@ def _load_cron_skill_parts(job: dict, skill_names: list[str]) -> list[str]:
     return parts
 
 
-_CRON_HINT = (
-    "[IMPORTANT: You are running as a scheduled cron job. "
+_CRON_HINT_HEAD = "[IMPORTANT: You are running as a scheduled cron job. "
+_DELIVERY_AUTO = (
     "DELIVERY: Your final response will be automatically delivered "
     "to the user — do NOT use send_message or try to deliver "
     "the output yourself. Just produce your report/output as your "
     "final response and the system handles the rest. "
+)
+# deliver "local" pushes the final response to no messaging channel: it is stored with the job's
+# output (an app such as the WebUI may still show it). Telling such a job its answer is
+# "automatically delivered", and not to deliver it itself, made jobs whose task says to send
+# the result with a tool (for example a WhatsApp or e-mail tool) skip that step.
+_DELIVERY_LOCAL = (
+    "DELIVERY: This job has no chat delivery configured: your final response is stored with "
+    "the job's output but is NOT pushed to a messaging channel. If the task below tells you to "
+    "send the result with a tool, you MUST call that tool yourself before you finish; otherwise "
+    "do not send it anywhere and just produce your report/output as your final response. "
+)
+_CRON_HINT_TAIL = (
     "SILENT: If there is genuinely nothing new to report, respond "
     "with exactly \"[SILENT]\" (nothing else) to suppress delivery. "
     "[SILENT] is a literal ASCII control token — never translate or "
@@ -281,6 +293,16 @@ _CRON_HINT = (
     "treat phrasing like \"each Monday\" or \"every day at 9\" as "
     "context for this run, not as a request to schedule another job.]\n\n"
 )
+_CRON_HINT = _CRON_HINT_HEAD + _DELIVERY_AUTO + _CRON_HINT_TAIL
+
+
+def _cron_hint_for(job: dict) -> str:
+    """The cron preamble, with the delivery sentence matching the job's ``deliver`` setting."""
+    try:
+        local = _delivery._normalize_deliver_value(job.get("deliver", "local")) == "local"
+    except Exception:
+        local = False
+    return _CRON_HINT_HEAD + (_DELIVERY_LOCAL if local else _DELIVERY_AUTO) + _CRON_HINT_TAIL
 
 
 def _personal_report_hint(job: dict) -> str:
@@ -364,7 +386,7 @@ def _build_job_prompt(
         prompt = f"{notepad_section}{prompt}"
         has_injected_data = True
 
-    prompt = _CRON_HINT + _personal_report_hint(job) + prompt
+    prompt = _cron_hint_for(job) + _personal_report_hint(job) + prompt
     skill_names = _job_skill_names(job)
     if not skill_names:
         return _scan_assembled_cron_prompt(
