@@ -10,6 +10,7 @@ from .models import (
     GovernancePolicy,
     GovernanceSubject,
     _norm_email,
+    expand_user_placeholders,
     intersect_grants,
     grant_matches,
     permission_matches,
@@ -111,6 +112,11 @@ def resolve_effective_access(policy: GovernancePolicy, subject: GovernanceSubjec
 
     user = policy.users.get(email) if email else None
     if user:
+        # {user}/{user_local} in roots name this subject (models.py); filled
+        # in before any merge, intersection or deny so every rule below sees
+        # concrete paths.
+        user = replace(user, grants=expand_user_placeholders(user.grants, email),
+                       deny=expand_user_placeholders(user.deny, email, deny=True))
         roles.update(user.roles)
         groups.update(user.groups)
 
@@ -121,11 +127,11 @@ def resolve_effective_access(policy: GovernancePolicy, subject: GovernanceSubjec
     for role_name in sorted(roles):
         role = policy.roles.get(role_name)
         if role:
-            grants = _merge_grant(grants, role.grants, f"role:{role_name}", sources, permission_sources)
+            grants = _merge_grant(grants, expand_user_placeholders(role.grants, email), f"role:{role_name}", sources, permission_sources)
     for group_name in sorted(groups):
         group = policy.groups.get(group_name)
         if group:
-            grants = _merge_grant(grants, group.grants, f"group:{group_name}", sources, permission_sources)
+            grants = _merge_grant(grants, expand_user_placeholders(group.grants, email), f"group:{group_name}", sources, permission_sources)
     role_ceiling = None
     direct_grants_applied = False
     if user and (user.access_mode or user.access_level) and email not in policy.bootstrap_admins:
