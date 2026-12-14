@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
+import re
+from dataclasses import dataclass, field, fields, replace
 from fnmatch import fnmatchcase
 from typing import Any, Mapping
 
@@ -89,6 +90,81 @@ def intersect_grants(grants: GrantSet, ceiling: GrantSet) -> GrantSet:
 
 def _norm_email(value: str | None) -> str:
     return (value or "").strip().lower()
+
+
+# Per-user roots. A role shared by many people (one profile, one role for
+# every partner) cannot list each person's folder, so a root may name the
+# person instead: "/workspace/partners/{user}". The resolver fills these in
+# for the governance subject of the turn. Contract (identical in hermes-agent
+# hermes_cli/dashboard_governance/models.py and hermes-webui
+# api/governance/models.py, documented in docs/governance-user-roots.md):
+#   {user}        the subject e-mail address, lowercased
+#   {user_local}  the part before the "@"
+# Unknown or malformed subject: an allow entry (roots, allow_globs,
+# workspaces) is dropped and replaced by a sentinel that matches nothing, so
+# an emptied dimension never reads as "unrestricted"; a deny entry
+# (denied_globs, every dimension of a deny set) widens to "*" instead.
+USER_PLACEHOLDERS = ("{user}", "{user_local}")
+PLACEHOLDER_ALLOW_DIMENSIONS = ("file_read_roots", "file_write_roots", "file_allow_globs",
+                                "cli_workdir_roots", "workspaces")
+PLACEHOLDER_DENY_DIMENSIONS = ("file_denied_globs",)
+UNRESOLVED_USER_ROOT = "/dev/null/unresolved-user"
+_SUBJECT_EMAIL_RE = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+")
+
+
+def user_placeholder_values(email: str | None) -> dict[str, str]:
+    """``{placeholder: value}`` for ``email``, or {} when it cannot name a folder."""
+    value = _norm_email(email)
+    if not _SUBJECT_EMAIL_RE.fullmatch(value):
+        return {}
+    local = value.split("@", 1)[0]
+    if local.strip(".") == "" or value.split("@", 1)[1].strip(".") == "":
+        return {}
+    return {"{user}": value, "{user_local}": local}
+
+
+def _has_placeholder(value: str) -> bool:
+    return any(token in value for token in USER_PLACEHOLDERS)
+
+
+def _expand_entries(values: frozenset[str], subst: Mapping[str, str], *, deny: bool) -> frozenset[str]:
+    if not any(_has_placeholder(value) for value in values):
+        return values
+    out: set[str] = set()
+    dropped = False
+    for value in values:
+        if not _has_placeholder(value):
+            out.add(value)
+            continue
+        if subst:
+            for token, replacement in subst.items():
+                value = value.replace(token, replacement)
+            out.add(value)
+        elif deny:
+            for token in USER_PLACEHOLDERS:
+                value = value.replace(token, "*")
+            out.add(value)
+        else:
+            dropped = True
+    if dropped:
+        out.add(UNRESOLVED_USER_ROOT)
+    return frozenset(out)
+
+
+def expand_user_placeholders(grants: "GrantSet", email: str | None, *, deny: bool = False) -> "GrantSet":
+    """``grants`` with ``{user}``/``{user_local}`` filled in for ``email``.
+
+    ``deny=True`` treats every dimension as a deny (a per-user deny set), so
+    an unknown subject widens the entry instead of dropping it.
+    """
+    subst = user_placeholder_values(email)
+    changes: dict[str, frozenset[str]] = {}
+    for name in PLACEHOLDER_ALLOW_DIMENSIONS + PLACEHOLDER_DENY_DIMENSIONS:
+        current = getattr(grants, name)
+        expanded = _expand_entries(current, subst, deny=deny or name in PLACEHOLDER_DENY_DIMENSIONS)
+        if expanded is not current:
+            changes[name] = expanded
+    return replace(grants, **changes) if changes else grants
 
 
 def _string_set(value: Any) -> frozenset[str]:
