@@ -73,7 +73,8 @@ PACKAGES = {
 
 
 def state_dir() -> Path:
-    return get_hermes_home() / "bot-desktop"
+    from tools.bot_desktop import desktop_dirname
+    return get_hermes_home() / desktop_dirname()
 
 
 def is_supported_host() -> bool:
