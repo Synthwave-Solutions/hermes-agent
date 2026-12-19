@@ -77,7 +77,7 @@ def _parse_xprop_net_active_window(stdout: str) -> Optional[int]:
 
 def _is_real_app_window(w: dict[str, Any]) -> bool:
     """Return False for desktop/shell helper windows that capture as empty."""
-    # XFCE shell windows can have an empty title and sit above the focused application.
+    # XFCE's always-on-top panels report a higher z-index than the focused application.
     if str(w.get("app_name", "")).casefold() in {"xfce4-panel", "xfdesktop"}:
         return False
     title = w.get("title", "")
