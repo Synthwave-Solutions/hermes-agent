@@ -142,3 +142,18 @@ def test_explicit_app_capture_preserves_filtered_target_order():
     chrome = _normalized_windows(LINUX_LIST_WINDOWS)[1]
 
     assert _select_capture_target([chrome], app_requested=True) == chrome
+
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("helper", ["Xfce4-panel", "xfdesktop"])
+def test_default_capture_skips_xfce_shell_above_application(helper):
+    from tools.computer_use.cua_backend_capture import _select_capture_target
+
+    windows = _normalized_windows([
+        {"app_name": helper, "title": "", "pid": 21, "window_id": 11, "z_index": 9},
+        {"app_name": "xfce4-terminal", "title": "Shell", "pid": 22, "window_id": 12, "z_index": 4},
+        {"app_name": "Editor", "pid": 23, "window_id": 13, "z_index": 1},
+    ])
+    assert _select_capture_target(windows, app_requested=False)["window_id"] == 12
+    assert _select_capture_target(windows, app_requested=True)["window_id"] == 11
+    assert _select_capture_target(windows, app_requested=False, exact_target=True)["window_id"] == 11
